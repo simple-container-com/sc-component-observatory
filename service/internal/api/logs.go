@@ -220,6 +220,12 @@ func (c *LogsConfig) Logs(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, out)
 			return
 		}
+		var perm *telemetry.PermissionError
+		if errors.As(err, &perm) {
+			slog.Warn("log query denied", "stack", stack, "cloud", rec.Cloud, "role", perm.Role, "err", err)
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "log query failed: " + err.Error(), "missing_role": perm.Role})
+			return
+		}
 		slog.Warn("log query failed", "stack", stack, "cloud", rec.Cloud, "err", err)
 		writeErr(w, http.StatusBadGateway, "log query failed: "+err.Error())
 		return

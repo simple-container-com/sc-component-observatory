@@ -48,6 +48,11 @@ import (
 //     direct symptom, but every cross-process JWT from an operator / CI
 //     smoke that minted with the resolved value also hits 401.
 //
+// GCP needs no counterpart: the cloudrun template injects every secret
+// through a Secret Manager secretKeyRef, which Cloud Run resolves to
+// plaintext before the process starts, so a projects/.../secrets/...
+// path never reaches this env and is passed through untouched.
+//
 // Resolution happens once at startup; failures exit 2 so a misconfigured
 // deploy surfaces the mistake rather than running with the ARN-as-key
 // and 401-looping.

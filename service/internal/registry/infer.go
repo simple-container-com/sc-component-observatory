@@ -11,6 +11,15 @@ import "strings"
 const (
 	KindCloudWatchLogs    = "cloudwatch-logs"
 	KindCloudWatchMetrics = "cloudwatch-metrics"
+
+	// GCP handles. Ref is the monitored-resource type; Dims are its
+	// resource labels, plus "match": "prefix" when the first label value
+	// is a prefix rather than an exact name.
+	KindGCPLogging    = "gcp-logging"
+	KindGCPMonitoring = "gcp-monitoring"
+
+	GCPResourceCloudRun     = "cloud_run_revision"
+	GCPResourceK8sContainer = "k8s_container"
 )
 
 // DeriveSources returns the telemetry handles that follow from SC's own
@@ -78,6 +87,12 @@ func DeriveSources(stack, template, region string) []TelemetrySource {
 	// accepting it would hand a Kubernetes workload CloudWatch handles.
 	case "ecs-fargate":
 		return ecsSources(stack, region)
+
+	case "cloudrun", "gcp-cloudrun":
+		return gcpSources(GCPResourceCloudRun, "service_name", stack)
+
+	case "gke-autopilot", "gcp-gke-autopilot":
+		return gcpSources(GCPResourceK8sContainer, "namespace_name", stack)
 	}
 
 	// Yandex log groups are referenced by id, and k8s namespace/selector
@@ -149,6 +164,23 @@ func ecsSources(stack, region string) []TelemetrySource {
 			"ServiceName": awsResName(simple, "svc"),
 		},
 	}}
+}
+
+// gcpSources derives Cloud Logging / Monitoring handles for a GCP
+// template. Both templates name their workload after the stack: the
+// cloudrun template names the service ToResName(stack) and gke-autopilot
+// uses the stack as the namespace (plus a stackEnv suffix for custom
+// stacks). Matched as a PREFIX because either may append "--<env>" or
+// "-<env>" to what the registry calls the stack. No region: the
+// registry's region is the component's own storage region, not the
+// consumer's, and a wrong location label would match nothing.
+func gcpSources(resourceType, label, stack string) []TelemetrySource {
+	name := strings.ToLower(stack)
+	dims := func() map[string]string { return map[string]string{label: name, "match": "prefix"} }
+	return []TelemetrySource{
+		{Kind: KindGCPLogging, Ref: resourceType, Dims: dims()},
+		{Kind: KindGCPMonitoring, Ref: resourceType, Dims: dims()},
+	}
 }
 
 // envOfStack recovers the environment from an SC stack name, which is

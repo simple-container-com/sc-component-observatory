@@ -170,6 +170,38 @@ var componentDefaultsJSON = func() []byte {
 				"ecs:ListTasks", "ecs:DescribeTasks", "ecs:DescribeTaskDefinition",
 			},
 		},
+		// The GCP cloudrun template's block (CONTRACT.md sections 2, 3, 6).
+		// sc-plugin-aws ignores it, the cloudrun template ignores
+		// cloudExtras, so both clouds' defaults ship side by side.
+		// Values here overlay the top-level keys on Cloud Run only:
+		// go-embedb and the store move to the same GCS bucket, the AWS-only
+		// S3 knobs are blanked, and the healthcheck tick becomes a Cloud
+		// Scheduler job with the same path, body and cadence as hc-tick.
+		"cloudrun": map[string]any{
+			"maxInstances": 1,
+			"concurrency":  80,
+			"cpuIdle":      true,
+			"storage":      map[string]any{"type": "gcs"},
+			"env": map[string]any{
+				"GOEMBEDB_S3_BUCKET":  "",
+				"STORAGE_REGION":      "",
+				"GOEMBEDB_GCS_BUCKET": "$$sc:${resource:${name}.storage-bucket}",
+			},
+			"bucketRoles": []any{
+				map[string]any{"bucket": "$$sc:${resource:${name}.storage-bucket}", "role": "roles/storage.objectAdmin"},
+			},
+			"roles": []string{"roles/logging.viewer", "roles/monitoring.viewer", "roles/run.viewer"},
+			"schedules": []any{
+				map[string]any{
+					"name":     "hc-tick",
+					"cron":     "*/5 * * * *",
+					"path":     "/api/v1/scheduler/healthcheck/tick",
+					"method":   http.MethodPost,
+					"body":     "{}",
+					"appToken": "$$sc:${resource:${name}.scheduler-token}",
+				},
+			},
+		},
 		"env": map[string]any{
 			// The service's own public URL, derived from
 			// ingress.hostname at PreProvision. Lets the deployed
@@ -353,6 +385,9 @@ func (p *observatoryPlugin) Schema(_ context.Context, _ *scpluginv1.SchemaReques
 			observatoryApi.ResourceType: {Values: []string{
 				// Template-side overlays.
 				"image", "env", "ingressRoutes", "imagePullSecretRef", "cloudExtras",
+				// GCP cloudrun template block (maxInstances, env, roles,
+				// schedules, ...); see the defaults above.
+				"cloudrun",
 				// Compute shape — operator wins over the defaults above.
 				"maxMemory", "timeout",
 				// Component-specific top-level keys.

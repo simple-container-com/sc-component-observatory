@@ -161,6 +161,11 @@ func (c *HealthConfig) History(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotImplemented, "registry not wired")
 		return
 	}
+	// Operator-only, like every other read: a tenant's register token or
+	// the scheduler token must not read the fleet's probe history.
+	if !requireOperator(w, r) {
+		return
+	}
 	stack := pathParam(r, "stack")
 	if stack == "" {
 		writeErr(w, http.StatusBadRequest, "stack path param required")

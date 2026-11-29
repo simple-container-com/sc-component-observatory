@@ -17,8 +17,8 @@
 //	                                 POST /admin/migrate-s3-to-goembedb; same ARN
 //	                                 caveat. Absent ⇒ the route is not mounted,
 //	                                 which is the steady state.
-//	STORAGE_TYPE                     s3 | filesystem        (default s3)
-//	STORAGE_BUCKET                   bucket for s3
+//	STORAGE_TYPE                     s3 | gcs | filesystem  (default s3)
+//	STORAGE_BUCKET                   bucket for s3 / gcs (gcs uses ADC)
 //	STORAGE_REGION                   region for s3          (default eu-central-1)
 //	STORAGE_PREFIX                   optional key namespace
 //	STORAGE_ENDPOINT_URL             S3-compatible gateway   (optional)
@@ -32,6 +32,10 @@
 // than raise one. The defaults bound a real CloudWatch bill and a real
 // Lambda timeout, so the safe direction to move them is down:
 //
+//	GOOGLE_CLOUD_PROJECT / _REGION   GCP telemetry project and Cloud Run location
+//	                                 (set by the cloudrun template); the GCP
+//	                                 provider registers when these, K_SERVICE or
+//	                                 SC_COMPUTE=cloudrun are present
 //	TELEMETRY_AWS_REGION             fallback region for handles that carry none
 //	TELEMETRY_AWS_ACCESS_KEY/_SECRET_KEY  cross-account only; normally absent,
 //	                                 because the execution role is granted
@@ -69,6 +73,7 @@ import (
 	"github.com/simple-container-com/sc-component-observatory/service/internal/storage"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/telemetry"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/telemetry/awsprov"
+	"github.com/simple-container-com/sc-component-observatory/service/internal/telemetry/gcpprov"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/ui"
 )
 
@@ -420,7 +425,27 @@ func buildProviders(ctx context.Context) telemetry.Set {
 	} else {
 		set[registry.CloudAWS] = awsProv
 	}
+
+	if cfg, onGCP := gcpProviderConfig(os.Getenv); onGCP {
+		gcpProv, err := gcpprov.New(cfg)
+		if err != nil {
+			slog.Warn("GCP telemetry provider unavailable", "err", err)
+		} else {
+			set[registry.CloudGCP] = gcpProv
+		}
+	}
 	return set
+}
+
+// gcpProviderConfig says whether this deployment runs on GCP (the
+// cloudrun template sets SC_COMPUTE=cloudrun and GOOGLE_CLOUD_PROJECT;
+// Cloud Run itself sets K_SERVICE) and what the GCP provider reads.
+func gcpProviderConfig(getenv func(string) string) (gcpprov.Config, bool) {
+	onGCP := getenv("SC_COMPUTE") == "cloudrun" || getenv("GOOGLE_CLOUD_PROJECT") != "" || getenv("K_SERVICE") != ""
+	return gcpprov.Config{
+		ProjectID:     strings.TrimSpace(getenv("GOOGLE_CLOUD_PROJECT")),
+		DefaultRegion: strings.TrimSpace(getenv("GOOGLE_CLOUD_REGION")),
+	}, onGCP
 }
 
 // buildObjectStore constructs the object store from env and returns a
@@ -446,6 +471,17 @@ func buildObjectStore(ctx context.Context) (storage.Store, string, error) {
 		}
 		return st, fmt.Sprintf("s3://%s/%s", bucket, strings.Trim(os.Getenv("STORAGE_PREFIX"), "/")), nil
 
+	case "gcs":
+		bucket := os.Getenv("STORAGE_BUCKET")
+		if bucket == "" {
+			return nil, "", errors.New("STORAGE_BUCKET is required when STORAGE_TYPE=gcs")
+		}
+		st, err := storage.NewGCSStore(ctx, storage.GCSConfig{Bucket: bucket})
+		if err != nil {
+			return nil, "", err
+		}
+		return st, fmt.Sprintf("gs://%s/%s", bucket, strings.Trim(os.Getenv("STORAGE_PREFIX"), "/")), nil
+
 	case "filesystem":
 		path := os.Getenv("STORAGE_PATH")
 		if path == "" {
@@ -458,7 +494,7 @@ func buildObjectStore(ctx context.Context) (storage.Store, string, error) {
 		return st, "file://" + path, nil
 
 	default:
-		return nil, "", fmt.Errorf("unsupported STORAGE_TYPE %q — slice 1 ships %q and %q", t, "s3", "filesystem")
+		return nil, "", fmt.Errorf("unsupported STORAGE_TYPE %q: supported are %q, %q and %q", t, "s3", "gcs", "filesystem")
 	}
 }
 

@@ -16,7 +16,10 @@ func TestCloudForTemplate(t *testing.T) {
 		{"ecs-fargate", CloudAWS, true},
 		{"yc-container", CloudYandex, true},
 		{"kubernetes", CloudKubernetes, true},
-		{"gke-autopilot", CloudKubernetes, true},
+		{"gke-autopilot", CloudGCP, true},
+		{"gcp-gke-autopilot", CloudGCP, true},
+		{"cloudrun", CloudGCP, true},
+		{"k8s-run", CloudKubernetes, true},
 		{"  LAMBDA  ", CloudAWS, true}, // tolerant of case + padding
 		{"vm-compose", "", false},      // genuinely unknown
 		{"", "", false},
@@ -134,9 +137,38 @@ func TestInferSources_CloudComposeIsNotAnECSTemplate(t *testing.T) {
 // operator knows to look, instead of seeing an empty log view that
 // reads as a quiet service.
 func TestInferSources_ReturnsNothingRatherThanGuessing(t *testing.T) {
-	for _, template := range []string{"yc-container", "kubernetes", "gke-autopilot", "vm-compose", "nonsense"} {
+	for _, template := range []string{"yc-container", "kubernetes", "vm-compose", "nonsense"} {
 		if got := InferSources("svc--staging", template, "ru-central1-a"); got != nil {
 			t.Errorf("InferSources(%q) should infer nothing, got %+v", template, got)
+		}
+	}
+}
+
+func TestInferSources_GCP(t *testing.T) {
+	for _, tc := range []struct {
+		template, resource, label string
+	}{
+		{"cloudrun", GCPResourceCloudRun, "service_name"},
+		{"gke-autopilot", GCPResourceK8sContainer, "namespace_name"},
+		{"gcp-gke-autopilot", GCPResourceK8sContainer, "namespace_name"},
+	} {
+		got := InferSources("Forge-API--staging", tc.template, "eu-central-1")
+		if len(got) != 2 {
+			t.Fatalf("%s: want logging+monitoring sources, got %+v", tc.template, got)
+		}
+		if got[0].Kind != KindGCPLogging || got[1].Kind != KindGCPMonitoring {
+			t.Errorf("%s: kinds = %q,%q", tc.template, got[0].Kind, got[1].Kind)
+		}
+		for _, s := range got {
+			if s.Ref != tc.resource {
+				t.Errorf("%s: ref = %q, want %q", tc.template, s.Ref, tc.resource)
+			}
+			if s.Dims[tc.label] != "forge-api--staging" || s.Dims["match"] != "prefix" {
+				t.Errorf("%s: dims = %v", tc.template, s.Dims)
+			}
+			if s.Region != "" {
+				t.Errorf("%s: the component's storage region must not become a GCP location, got %q", tc.template, s.Region)
+			}
 		}
 	}
 }

@@ -229,3 +229,23 @@ func TestWithDerivedSources_UsesTheRecordedRegion(t *testing.T) {
 		t.Errorf("Region = %q, want the record's first region", got)
 	}
 }
+
+func TestDeriveSources_GCP(t *testing.T) {
+	for _, tc := range []struct {
+		template, resource, label string
+	}{
+		{"cloudrun", GCPResourceCloudRun, "service_name"},
+		{"gke-autopilot", GCPResourceK8sContainer, "namespace_name"},
+		{"gcp-gke-autopilot", GCPResourceK8sContainer, "namespace_name"},
+	} {
+		got := DeriveSources("Svc--staging", tc.template, "eu-central-1")
+		if len(got) != 2 || got[0].Kind != KindGCPLogging || got[1].Kind != KindGCPMonitoring {
+			t.Fatalf("%s: got %+v", tc.template, got)
+		}
+		for _, s := range got {
+			if s.Ref != tc.resource || s.Dims[tc.label] != "svc--staging" || s.Dims["match"] != "prefix" || s.Region != "" {
+				t.Errorf("%s: source %+v", tc.template, s)
+			}
+		}
+	}
+}

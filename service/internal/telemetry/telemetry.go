@@ -377,6 +377,22 @@ type UnavailableError struct {
 
 func (e *UnavailableError) Error() string { return e.Reason }
 
+// PermissionError is a read the cloud refused for lack of a grant. It is
+// never folded into an empty result: an empty page from a denied read
+// looks exactly like a quiet service. Role names the grant that fixes it.
+type PermissionError struct {
+	Provider string
+	API      string
+	Role     string
+	Err      error
+}
+
+func (e *PermissionError) Error() string {
+	return fmt.Sprintf("%s: permission denied on %s; grant %s to observatory's service account (%v)", e.Provider, e.API, e.Role, e.Err)
+}
+
+func (e *PermissionError) Unwrap() error { return e.Err }
+
 // Unsupported is the UnavailableError a provider returns for a
 // capability it has not implemented. Separate constructor so the
 // message is phrased identically everywhere.

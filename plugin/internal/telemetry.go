@@ -26,6 +26,14 @@ const (
 	KindYCLogging         = "yc-logging"
 	KindYCMonitoring      = "yc-monitoring"
 	KindK8sPodLogs        = "k8s-pod-logs"
+	KindGCPLogging        = "gcp-logging"
+	KindGCPMonitoring     = "gcp-monitoring"
+)
+
+// GCP monitored-resource types used as the Ref of a GCP handle.
+const (
+	GCPResourceCloudRun     = "cloud_run_revision"
+	GCPResourceK8sContainer = "k8s_container"
 )
 
 // Cloud tokens.
@@ -33,6 +41,7 @@ const (
 	CloudAWS        = "aws"
 	CloudYandex     = "yandex"
 	CloudKubernetes = "kubernetes"
+	CloudGCP        = "gcp"
 )
 
 // PublishedSourcesKey is the compute-context key a template plugin is
@@ -60,7 +69,9 @@ func CloudForTemplate(template string) (string, bool) {
 		return CloudAWS, true
 	case "yc-container", "yc-serverless-container", "yc-static-website":
 		return CloudYandex, true
-	case "kubernetes", "gke-autopilot", "k8s-run":
+	case "cloudrun", "gcp-cloudrun", "gke-autopilot", "gcp-gke-autopilot":
+		return CloudGCP, true
+	case "kubernetes", "k8s-run":
 		return CloudKubernetes, true
 	default:
 		return "", false
@@ -136,8 +147,28 @@ func InferSources(stack, template, region string) []TelemetrySource {
 		// Namespace/selector conventions vary per operator, so a guess
 		// here would be wrong more often than right.
 		return nil
+
+	case CloudGCP:
+		switch strings.ToLower(strings.TrimSpace(template)) {
+		case "cloudrun", "gcp-cloudrun":
+			return gcpSources(GCPResourceCloudRun, "service_name", stack)
+		default:
+			return gcpSources(GCPResourceK8sContainer, "namespace_name", stack)
+		}
 	}
 	return nil
+}
+
+// gcpSources mirrors the service's registry.gcpSources, which decides at
+// read time: the Cloud Run service or GKE namespace named after the
+// stack, matched as a prefix, no region.
+func gcpSources(resourceType, label, stack string) []TelemetrySource {
+	name := strings.ToLower(stack)
+	dims := func() map[string]string { return map[string]string{label: name, "match": "prefix"} }
+	return []TelemetrySource{
+		{Kind: KindGCPLogging, Ref: resourceType, Dims: dims()},
+		{Kind: KindGCPMonitoring, Ref: resourceType, Dims: dims()},
+	}
 }
 
 // ecsSources derives what sc-plugin-aws's `ecs-fargate` template

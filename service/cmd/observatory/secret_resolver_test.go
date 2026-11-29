@@ -31,6 +31,11 @@ func TestResolveAWSSecretARN_Passthrough(t *testing.T) {
 		{"64-char hex key", "2f1a9c0e4b7d8f3a5e6c1b2d4f7a8c9e0b1d2f3a4c5e6b7d8f9a0c1e2d3f4a5b"},
 		{"a different ARN service is not ours to resolve", "arn:aws:s3:::some-bucket"},
 		{"secretsmanager appearing mid-string, not as the prefix", "see arn:aws:secretsmanager:eu-central-1:1:secret:x"},
+		// Cloud Run resolves secretKeyRef before the process starts, so a
+		// GCP deploy only ever hands plaintext over; nothing here may try
+		// to dereference a Secret Manager path on its own.
+		{"cloud run plaintext", "s3cr3t/with+chars="},
+		{"gcp secret manager path is not resolved", "projects/p/secrets/infra-obs-staging-SERVICE_JWT_SECRET/versions/1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := resolveAWSSecretARN(ctx, "TEST_VAR", tc.raw)
