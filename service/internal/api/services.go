@@ -289,25 +289,27 @@ func (c *ServicesConfig) Get(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// Delete serves `DELETE /api/v1/services/{stack}`.
+// Delete serves `DELETE /api/v1/services/{stack}`: deregistration.
 //
-// Ships in slice 1 on purpose. The plugin bus has no "consumer
-// destroyed" event — PreDestroy fires only for the component's own
-// resource — so without this an operator has no clean way to retire a
-// service. The first SC Component shipped this late and spent a session
-// scrubbing an orphan by hand; a dashboard listing dead services is
-// actively misleading, which makes it worse here than it was there.
+// An operator may retire any service. A consumer may retire only itself:
+// a "register" or "deregister" token whose tenant claim is exactly the
+// path's stack. That is the token a consumer-side destroy hook can hold;
+// a token for any other stack is a 403. SC core does call every plugin's
+// PreDestroy on a consumer destroy, but cannot hand it such a token yet
+// (see the plugin's PreDestroy), so today the operator path is the one
+// that runs.
 func (c *ServicesConfig) Delete(w http.ResponseWriter, r *http.Request) {
 	if c.Registry == nil {
 		writeErr(w, http.StatusNotImplemented, "registry not wired")
 		return
 	}
-	if !requireOperator(w, r) {
-		return
-	}
 	stack := pathParam(r, "stack")
 	if stack == "" {
 		writeErr(w, http.StatusBadRequest, "stack path param required")
+		return
+	}
+	if !mayDeregister(ClaimsFromContext(r.Context()), stack) {
+		writeErr(w, http.StatusForbidden, "token must be an operator token, or a register/deregister token for this stack")
 		return
 	}
 	// 404 before deleting so a typo is visible rather than a silent
@@ -324,6 +326,18 @@ func (c *ServicesConfig) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": stack})
+}
+
+// mayDeregister is the deregistration gate: an operator, or the consumer
+// itself.
+func mayDeregister(claims *Claims, stack string) bool {
+	if claims == nil {
+		return false
+	}
+	if claims.Op == OpOperator {
+		return true
+	}
+	return (claims.Op == OpRegister || claims.Op == OpDeregister) && claims.Tenant != "" && claims.Tenant == stack
 }
 
 // registerRequest is the plugin's push-register body.

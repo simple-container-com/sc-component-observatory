@@ -17,8 +17,8 @@
 //	                                 POST /admin/migrate-s3-to-goembedb; same ARN
 //	                                 caveat. Absent ⇒ the route is not mounted,
 //	                                 which is the steady state.
-//	STORAGE_TYPE                     s3 | filesystem        (default s3)
-//	STORAGE_BUCKET                   bucket for s3
+//	STORAGE_TYPE                     s3 | gcs | filesystem  (default s3)
+//	STORAGE_BUCKET                   bucket for s3 / gcs (gcs uses ADC)
 //	STORAGE_REGION                   region for s3          (default eu-central-1)
 //	STORAGE_PREFIX                   optional key namespace
 //	STORAGE_ENDPOINT_URL             S3-compatible gateway   (optional)
@@ -32,6 +32,10 @@
 // than raise one. The defaults bound a real CloudWatch bill and a real
 // Lambda timeout, so the safe direction to move them is down:
 //
+//	GOOGLE_CLOUD_PROJECT / _REGION   GCP telemetry project and Cloud Run location
+//	                                 (set by the cloudrun template); the GCP
+//	                                 provider registers when these, K_SERVICE or
+//	                                 SC_COMPUTE=cloudrun are present
 //	TELEMETRY_AWS_REGION             fallback region for handles that carry none
 //	TELEMETRY_AWS_ACCESS_KEY/_SECRET_KEY  cross-account only; normally absent,
 //	                                 because the execution role is granted
@@ -69,6 +73,7 @@ import (
 	"github.com/simple-container-com/sc-component-observatory/service/internal/storage"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/telemetry"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/telemetry/awsprov"
+	"github.com/simple-container-com/sc-component-observatory/service/internal/telemetry/gcpprov"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/ui"
 )
 
@@ -158,11 +163,12 @@ func run() error {
 	)
 	useGoEmbedb := envOr("USE_GOEMBEDB", "") == "1"
 
-	// Always build the S3 source when STORAGE_TYPE=s3 (default), both
+	// Always build the object store when it is a bucket (s3 or gcs), both
 	// as the live backend and as the migration source. A deploy with
-	// USE_GOEMBEDB=1 but no S3 wiring is still valid — the migration
+	// USE_GOEMBEDB=1 but no bucket wiring is still valid; the migration
 	// just has no source to pull from.
-	if envOr("STORAGE_TYPE", "s3") == "s3" {
+	storageType := envOr("STORAGE_TYPE", "s3")
+	if isBucketStorage(storageType) {
 		s3Store, loc, serr := buildObjectStore(ctx)
 		if serr != nil && !useGoEmbedb {
 			return fmt.Errorf("object store: %w", serr)
@@ -197,7 +203,7 @@ func run() error {
 	if objects == nil {
 		return errors.New("no storage backend configured (USE_GOEMBEDB unset and buildObjectStore returned nil)")
 	}
-	api.SetStoreBackend(backendLabel(useGoEmbedb))
+	api.SetStoreBackend(backendLabel(useGoEmbedb, storageType))
 
 	// --- registry ----------------------------------------------------
 	metaType := envOr("METADATA_TYPE", "colocated")
@@ -235,11 +241,7 @@ func run() error {
 	// Unauthenticated: health + the session probe + login/logout. The
 	// probe MUST be outside the auth group or the SPA cannot ask
 	// "am I logged in?" without already being logged in.
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		fmt.Fprintf(w, `{"status":"ok","version":%q,"commit":%q}`, version, commit)
-	})
+	registerHealth(mux, version, commit)
 	mux.HandleFunc("GET /api/v1/session", session.Session)
 	mux.HandleFunc("POST /api/v1/login", session.Login)
 	mux.HandleFunc("POST /api/v1/logout", session.Logout)
@@ -263,7 +265,7 @@ func run() error {
 			// reads, so its own records would otherwise be enumerated
 			// as pending work. Resolved through the same helper the
 			// boot path uses, so the two cannot drift.
-			ExcludePrefix: goEmbedS3Prefix(),
+			ExcludePrefix: goEmbedPrefix(os.Getenv),
 			AdminToken:    migrationToken,
 		}
 		mux.HandleFunc("POST /admin/migrate-s3-to-goembedb", migration.Migrate)
@@ -347,7 +349,7 @@ func run() error {
 		"starting sc-component-observatory",
 		"version", version, "commit", commit,
 		"storage", location, "metadata", metaType,
-		"backend", backendLabel(useGoEmbedb),
+		"backend", backendLabel(useGoEmbedb, storageType),
 		"telemetry_clouds", logsCfg.Providers.Clouds(),
 		"operator_password_set", operatorPassword != "",
 		"self_url", os.Getenv("OBSERVATORY_SELF_URL"),
@@ -377,6 +379,18 @@ func run() error {
 // envInt reads an integer env var, falling back on absent or garbage
 // input rather than failing the boot — these are tuning knobs, and a
 // typo in one should not take the dashboard down.
+// registerHealth serves the unauthenticated probe on /healthz and on /health:
+// Cloud Run reserves paths ending in z on *.run.app.
+func registerHealth(mux *http.ServeMux, version, commit string) {
+	h := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprintf(w, `{"status":"ok","version":%q,"commit":%q}`, version, commit)
+	}
+	mux.HandleFunc("GET /healthz", h)
+	mux.HandleFunc("GET /health", h)
+}
+
 func envInt(name string, fallback int) int {
 	v := strings.TrimSpace(os.Getenv(name))
 	if v == "" {
@@ -420,7 +434,27 @@ func buildProviders(ctx context.Context) telemetry.Set {
 	} else {
 		set[registry.CloudAWS] = awsProv
 	}
+
+	if cfg, onGCP := gcpProviderConfig(os.Getenv); onGCP {
+		gcpProv, err := gcpprov.New(cfg)
+		if err != nil {
+			slog.Warn("GCP telemetry provider unavailable", "err", err)
+		} else {
+			set[registry.CloudGCP] = gcpProv
+		}
+	}
 	return set
+}
+
+// gcpProviderConfig says whether this deployment runs on GCP (the
+// cloudrun template sets SC_COMPUTE=cloudrun and GOOGLE_CLOUD_PROJECT;
+// Cloud Run itself sets K_SERVICE) and what the GCP provider reads.
+func gcpProviderConfig(getenv func(string) string) (gcpprov.Config, bool) {
+	onGCP := getenv("SC_COMPUTE") == "cloudrun" || getenv("GOOGLE_CLOUD_PROJECT") != "" || getenv("K_SERVICE") != ""
+	return gcpprov.Config{
+		ProjectID:     strings.TrimSpace(getenv("GOOGLE_CLOUD_PROJECT")),
+		DefaultRegion: strings.TrimSpace(getenv("GOOGLE_CLOUD_REGION")),
+	}, onGCP
 }
 
 // buildObjectStore constructs the object store from env and returns a
@@ -446,6 +480,17 @@ func buildObjectStore(ctx context.Context) (storage.Store, string, error) {
 		}
 		return st, fmt.Sprintf("s3://%s/%s", bucket, strings.Trim(os.Getenv("STORAGE_PREFIX"), "/")), nil
 
+	case "gcs":
+		bucket := os.Getenv("STORAGE_BUCKET")
+		if bucket == "" {
+			return nil, "", errors.New("STORAGE_BUCKET is required when STORAGE_TYPE=gcs")
+		}
+		st, err := storage.NewGCSStore(ctx, storage.GCSConfig{Bucket: bucket})
+		if err != nil {
+			return nil, "", err
+		}
+		return st, fmt.Sprintf("gs://%s/%s", bucket, strings.Trim(os.Getenv("STORAGE_PREFIX"), "/")), nil
+
 	case "filesystem":
 		path := os.Getenv("STORAGE_PATH")
 		if path == "" {
@@ -458,7 +503,7 @@ func buildObjectStore(ctx context.Context) (storage.Store, string, error) {
 		return st, "file://" + path, nil
 
 	default:
-		return nil, "", fmt.Errorf("unsupported STORAGE_TYPE %q — slice 1 ships %q and %q", t, "s3", "filesystem")
+		return nil, "", fmt.Errorf("unsupported STORAGE_TYPE %q: supported are %q, %q and %q", t, "s3", "gcs", "filesystem")
 	}
 }
 
@@ -495,11 +540,21 @@ func envOr(name, fallback string) string {
 	return fallback
 }
 
-// backendLabel maps the boolean flag to the Prometheus label value the
-// gauge records. Centralised so the boot log and the gauge agree.
-func backendLabel(useGoEmbedb bool) string {
+// backendLabel is the Prometheus label value the gauge records: goembedb,
+// or the STORAGE_TYPE serving the live store. Centralised so the boot log
+// and the gauge agree.
+func backendLabel(useGoEmbedb bool, storageType string) string {
 	if useGoEmbedb {
 		return "goembedb"
 	}
-	return "s3"
+	if storageType == "" {
+		return "s3"
+	}
+	return storageType
+}
+
+// isBucketStorage reports a STORAGE_TYPE whose store doubles as the
+// migration source.
+func isBucketStorage(storageType string) bool {
+	return storageType == "s3" || storageType == "gcs"
 }

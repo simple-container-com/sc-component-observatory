@@ -225,3 +225,56 @@ func TestSweep_DeclaredPathIsNotSecondGuessed(t *testing.T) {
 		t.Errorf("paths probed = %v, want only [/ping]", paths)
 	}
 }
+
+// TestSweep_CloudRunDefaultFallsBackToHealthz: on Cloud Run the default is
+// /health (*.run.app reserves /healthz), and a GKE consumer that serves only
+// /healthz must still read as up.
+func TestSweep_CloudRunDefaultFallsBackToHealthz(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if r.URL.Path == "/healthz" {
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	store := registry.NewInMemoryStore()
+	if _, err := registry.Register(context.Background(), store, registry.ServiceRecord{Stack: "gke-app--staging", EndpointURL: srv.URL}, time.Now().UTC()); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	res, err := Sweep(context.Background(), store, NewHTTPProber(2*time.Second), SweepConfig{DefaultPath: "/health"})
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if res[0].Status != registry.HealthUp {
+		t.Fatalf("status = %q, want up via /healthz", res[0].Status)
+	}
+	if len(paths) != 2 || paths[0] != "/health" || paths[1] != "/healthz" {
+		t.Errorf("paths probed = %v, want [/health /healthz]", paths)
+	}
+}
+
+func TestSweep_FallbackNeverRetriesTheDefault(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	store := registry.NewInMemoryStore()
+	if _, err := registry.Register(context.Background(), store, registry.ServiceRecord{Stack: "none--staging", EndpointURL: srv.URL}, time.Now().UTC()); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	res, err := Sweep(context.Background(), store, NewHTTPProber(2*time.Second), SweepConfig{DefaultPath: "/healthz"})
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if res[0].Status == registry.HealthUp {
+		t.Fatal("nothing serves health, status must not be up")
+	}
+	if len(paths) != 3 || paths[0] != "/healthz" || paths[1] != "/health" || paths[2] != "/api/status" {
+		t.Errorf("paths probed = %v, want [/healthz /health /api/status]", paths)
+	}
+}

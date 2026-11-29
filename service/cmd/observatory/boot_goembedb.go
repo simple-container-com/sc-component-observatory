@@ -114,25 +114,17 @@ func bootGoEmbedOnce(logger *slog.Logger) (*goEmbed, error) {
 	// "set the bucket" is finally the remedy this comment always claimed
 	// it was. Do not weaken the refusal below: without a bucket there is
 	// still nothing to recover from.
-	if bucket := os.Getenv("GOEMBEDB_S3_BUCKET"); bucket != "" {
-		region := envOrDefault("GOEMBEDB_S3_REGION", os.Getenv("AWS_REGION"))
-		rep := &ferretdb.ReplicationStorageConfig{
-			Backend:  "s3",
-			S3Bucket: bucket,
-			S3Prefix: goEmbedS3Prefix(),
-			S3Region: region,
-		}
-		applyReplicationKnobs(rep, isLambda())
-
+	rep, err := replicationFromEnv(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	if rep != nil {
 		cfg.ReplicationStorage = rep
-		logger.Info("goembedb replication configured",
-			"bucket", rep.S3Bucket, "prefix", rep.S3Prefix, "region", rep.S3Region,
+		logger.Info("goembedb replication configured", append(replicationLogAttrs(rep),
 			"ackWaitLiveOnly", rep.AckWaitLiveOnly, "heartbeatTTL", rep.HeartbeatTTL,
-			"recoveryTimeout", rep.RecoveryTimeout)
-	} else if isLambda() {
-		return nil, fmt.Errorf("goembedb: GOEMBEDB_S3_BUCKET is required on Lambda — /tmp is per-container and ephemeral, which resets observatory's up/down edge state across container recycles and produces spurious alerts. Set GOEMBEDB_S3_BUCKET (step 2 of the cutover) or leave USE_GOEMBEDB=0")
+			"recoveryTimeout", rep.RecoveryTimeout)...)
 	} else {
-		logger.Warn("GOEMBEDB_S3_BUCKET unset — running single-node, no replication")
+		logger.Warn("GOEMBEDB_GCS_BUCKET and GOEMBEDB_S3_BUCKET unset: running single-node, no replication")
 	}
 
 	fdb, err := ferretdb.New(cfg)
@@ -179,6 +171,47 @@ func bootGoEmbedOnce(logger *slog.Logger) (*goEmbed, error) {
 	}, nil
 }
 
+// replicationFromEnv maps the GOEMBEDB_* env to go-embedb's replication
+// config. GOEMBEDB_GCS_BUCKET wins over GOEMBEDB_S3_BUCKET. Cloud Run is
+// treated like Lambda: the instance filesystem dies with the instance and
+// CPU is throttled between requests, so renewal happens only in hc-tick.
+// There a bucket is mandatory and the tick-driven defaults apply.
+func replicationFromEnv(getenv func(string) string) (*ferretdb.ReplicationStorageConfig, error) {
+	or := func(name, def string) string {
+		if v := getenv(name); v != "" {
+			return v
+		}
+		return def
+	}
+	lambda := getenv("AWS_LAMBDA_FUNCTION_NAME") != ""
+	cloudRun := getenv("K_SERVICE") != ""
+
+	var rep *ferretdb.ReplicationStorageConfig
+	switch {
+	case getenv("GOEMBEDB_GCS_BUCKET") != "":
+		rep = &ferretdb.ReplicationStorageConfig{
+			Backend:   "gcs",
+			GCSBucket: getenv("GOEMBEDB_GCS_BUCKET"),
+			GCSPrefix: or("GOEMBEDB_GCS_PREFIX", storage.DefaultGoEmbedS3Prefix),
+		}
+	case getenv("GOEMBEDB_S3_BUCKET") != "":
+		rep = &ferretdb.ReplicationStorageConfig{
+			Backend:  "s3",
+			S3Bucket: getenv("GOEMBEDB_S3_BUCKET"),
+			S3Prefix: or("GOEMBEDB_S3_PREFIX", storage.DefaultGoEmbedS3Prefix),
+			S3Region: or("GOEMBEDB_S3_REGION", getenv("AWS_REGION")),
+		}
+	case lambda:
+		return nil, fmt.Errorf("goembedb: GOEMBEDB_S3_BUCKET is required on Lambda: /tmp is per-container and ephemeral, which resets observatory's up/down edge state across container recycles and produces spurious alerts. Set GOEMBEDB_S3_BUCKET (step 2 of the cutover) or leave USE_GOEMBEDB=0")
+	case cloudRun:
+		return nil, fmt.Errorf("goembedb: GOEMBEDB_GCS_BUCKET is required on Cloud Run (K_SERVICE=%q): the instance filesystem is in memory and is wiped on every scale-to-zero, which resets observatory's up/down edge state and produces spurious alerts. Set GOEMBEDB_GCS_BUCKET or leave USE_GOEMBEDB=0", getenv("K_SERVICE"))
+	default:
+		return nil, nil
+	}
+	applyReplicationKnobsFrom(rep, lambda || cloudRun, getenv)
+	return rep, nil
+}
+
 // applyReplicationKnobs resolves every go-embedb replication knob that is
 // not simply "copy the env var in": the explicit env overrides first, then
 // the Lambda-correctness defaults for anything still unset.
@@ -193,15 +226,19 @@ func bootGoEmbedOnce(logger *slog.Logger) (*goEmbed, error) {
 // the Lambda defaults off, but the common case — observatory IS a Lambda —
 // gets Bug 13 right without the operator remembering it.
 func applyReplicationKnobs(rep *ferretdb.ReplicationStorageConfig, lambda bool) {
-	if max := envIntOrZero("GOEMBEDB_MAX_REPLICAS"); max > 0 {
+	applyReplicationKnobsFrom(rep, lambda, os.Getenv)
+}
+
+func applyReplicationKnobsFrom(rep *ferretdb.ReplicationStorageConfig, lambda bool, getenv func(string) string) {
+	if max := envIntOrZero(getenv("GOEMBEDB_MAX_REPLICAS")); max > 0 {
 		rep.MaxReplicas = max
 	}
 
-	if ttl := envDurationOrZero("GOEMBEDB_HEARTBEAT_TTL"); ttl > 0 {
+	if ttl := envDurationOrZero(getenv("GOEMBEDB_HEARTBEAT_TTL")); ttl > 0 {
 		rep.HeartbeatTTL = ttl
 	}
 
-	if rt := envDurationOrZero("GOEMBEDB_RECOVERY_TIMEOUT"); rt > 0 {
+	if rt := envDurationOrZero(getenv("GOEMBEDB_RECOVERY_TIMEOUT")); rt > 0 {
 		rep.RecoveryTimeout = rt
 	}
 
@@ -254,18 +291,34 @@ func applyReplicationKnobs(rep *ferretdb.ReplicationStorageConfig, lambda bool) 
 
 	// Explicit override still wins (useful for a non-Lambda deploy that
 	// nonetheless wants live-only — e.g. a smoke).
-	if envBool("GOEMBEDB_ACK_WAIT_LIVE_ONLY") {
+	if envBool(getenv("GOEMBEDB_ACK_WAIT_LIVE_ONLY")) {
 		rep.AckWaitLiveOnly = true
 	}
 }
 
-// goEmbedS3Prefix is the ONE place the replication prefix is resolved.
-// Both the boot path (which hands it to ferretdb) and the migration
-// endpoint (which must exclude it from the source listing) call this,
-// so an operator who overrides GOEMBEDB_S3_PREFIX cannot move the
+// goEmbedPrefix is the replication prefix the migration endpoint must
+// exclude from the source listing. It follows the backend
+// replicationFromEnv picks (GCS wins over S3), so an operator who
+// overrides GOEMBEDB_GCS_PREFIX or GOEMBEDB_S3_PREFIX cannot move the
 // replication records out from under the exclusion.
-func goEmbedS3Prefix() string {
-	return envOrDefault("GOEMBEDB_S3_PREFIX", storage.DefaultGoEmbedS3Prefix)
+func goEmbedPrefix(getenv func(string) string) string {
+	name := "GOEMBEDB_S3_PREFIX"
+	if getenv("GOEMBEDB_GCS_BUCKET") != "" {
+		name = "GOEMBEDB_GCS_PREFIX"
+	}
+	if v := getenv(name); v != "" {
+		return v
+	}
+	return storage.DefaultGoEmbedS3Prefix
+}
+
+// replicationLogAttrs names the bucket, prefix and (S3 only) region of
+// the backend actually in use.
+func replicationLogAttrs(rep *ferretdb.ReplicationStorageConfig) []any {
+	if rep.Backend == "gcs" {
+		return []any{"backend", rep.Backend, "bucket", rep.GCSBucket, "prefix", rep.GCSPrefix}
+	}
+	return []any{"backend", rep.Backend, "bucket", rep.S3Bucket, "prefix", rep.S3Prefix, "region", rep.S3Region}
 }
 
 func envOrDefault(name, def string) string {
@@ -275,8 +328,7 @@ func envOrDefault(name, def string) string {
 	return def
 }
 
-func envIntOrZero(name string) int {
-	v := os.Getenv(name)
+func envIntOrZero(v string) int {
 	if v == "" {
 		return 0
 	}
@@ -287,8 +339,7 @@ func envIntOrZero(name string) int {
 	return n
 }
 
-func envDurationOrZero(name string) time.Duration {
-	v := os.Getenv(name)
+func envDurationOrZero(v string) time.Duration {
 	if v == "" {
 		return 0
 	}
@@ -299,14 +350,10 @@ func envDurationOrZero(name string) time.Duration {
 	return d
 }
 
-func envBool(name string) bool {
-	switch os.Getenv(name) {
+func envBool(v string) bool {
+	switch v {
 	case "1", "true", "TRUE", "yes", "on":
 		return true
 	}
 	return false
-}
-
-func isLambda() bool {
-	return os.Getenv("AWS_LAMBDA_FUNCTION_NAME") != ""
 }

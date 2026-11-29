@@ -112,7 +112,7 @@ func NewHTTPProber(timeout time.Duration) *HTTPProber {
 // happen: a compose file with several unlabelled services, a registration
 // written by an older plugin, or a relative `dockerComposeFile` path.
 // Those degrade to a guess rather than to `down`.
-var FallbackPaths = []string{"/health", "/api/status"}
+var FallbackPaths = []string{"/health", "/healthz", "/api/status"}
 
 func (p *HTTPProber) Probe(ctx context.Context, url string) registry.HealthResult {
 	res := p.probeOnce(ctx, url)
@@ -328,6 +328,9 @@ func Sweep(ctx context.Context, store registry.Store, prober Prober, cfg SweepCo
 				// service declared its own path, which is authoritative.
 				if j.base != "" && res.HTTPStatus == http.StatusNotFound {
 					for _, alt := range FallbackPaths {
+						if alt == cfg.DefaultPath {
+							continue
+						}
 						altRes := prober.Probe(ctx, JoinHealthURL(j.base, alt))
 						if altRes.Status == registry.HealthUp {
 							res = altRes

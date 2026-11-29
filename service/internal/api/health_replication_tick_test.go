@@ -137,6 +137,7 @@ func TestHistory_DoesNotDriveReplication(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/services/some-stack/health", nil)
+	req = req.WithContext(context.WithValue(req.Context(), claimsKey{}, &Claims{Op: OpOperator}))
 	rec := httptest.NewRecorder()
 	cfg.History(rec, req)
 

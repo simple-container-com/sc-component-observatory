@@ -99,9 +99,24 @@ func JWTMiddleware(signingKey []byte) func(http.Handler) http.Handler {
 	}
 }
 
+// AppAuthHeader carries the app JWT alongside a platform credential in
+// Authorization.
+const AppAuthHeader = "X-SC-Authorization"
+
 // tokenFromRequest prefers the Bearer header so a curl against a
 // browser-authed deployment can still override.
+//
+// X-SC-Authorization carries the app JWT when Authorization is taken by a
+// platform credential (Cloud Scheduler's Google OIDC token). When it is
+// present it is the only credential considered, so an invalid value never
+// falls back to whatever else the request carries.
 func tokenFromRequest(r *http.Request) string {
+	if _, present := r.Header[http.CanonicalHeaderKey(AppAuthHeader)]; present {
+		if v := r.Header.Get(AppAuthHeader); strings.HasPrefix(v, "Bearer ") {
+			return strings.TrimPrefix(v, "Bearer ")
+		}
+		return ""
+	}
 	if authz := r.Header.Get("Authorization"); strings.HasPrefix(authz, "Bearer ") {
 		return strings.TrimPrefix(authz, "Bearer ")
 	}
@@ -148,4 +163,6 @@ const (
 	OpRegister  = "register"
 	OpOperator  = "operator"
 	OpScheduler = "scheduler"
+	// OpDeregister retires the one stack named in the tenant claim.
+	OpDeregister = "deregister"
 )

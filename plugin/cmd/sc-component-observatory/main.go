@@ -14,8 +14,8 @@
 //	                  as env without the operator writing any.
 //	ComputeProcess  — fires per consumer that lists this component in
 //	                  `uses:`; push-registers the deploy.
-//	PreDestroy      — best-effort cleanup when the component itself is
-//	                  torn down.
+//	PreDestroy      : log only, for the component and for each consumer
+//	                  destroy; deregistration needs an operator token.
 //
 // Provision is a near-no-op: SC core's Path A sidecar dispatches the
 // operator-chosen compute template (aws-lambda, etc.) BEFORE this
@@ -168,6 +168,42 @@ var componentDefaultsJSON = func() []byte {
 				"lambda:GetFunctionConfiguration", "lambda:ListTags",
 				"ecs:ListClusters", "ecs:ListServices", "ecs:DescribeServices",
 				"ecs:ListTasks", "ecs:DescribeTasks", "ecs:DescribeTaskDefinition",
+			},
+		},
+		// The GCP cloudrun template's block (CONTRACT.md sections 2, 3, 6).
+		// sc-plugin-aws ignores it, the cloudrun template ignores
+		// cloudExtras, so both clouds' defaults ship side by side.
+		// Values here overlay the top-level keys on Cloud Run only:
+		// go-embedb and the store move to the same GCS bucket, the AWS-only
+		// S3 knobs are blanked, and the healthcheck tick becomes a Cloud
+		// Scheduler job with the same path, body and cadence as hc-tick.
+		"cloudrun": map[string]any{
+			"maxInstances": 1,
+			"concurrency":  80,
+			"cpuIdle":      true,
+			// Org Domain Restricted Sharing rejects allUsers; the service has its own auth.
+			"invoker": "public-iam-disabled",
+			"storage": map[string]any{"type": "gcs"},
+			"env": map[string]any{
+				// *.run.app answers /healthz itself; /healthz stays a fallback.
+				"HEALTHCHECK_PATH":    "/health",
+				"GOEMBEDB_S3_BUCKET":  "",
+				"STORAGE_REGION":      "",
+				"GOEMBEDB_GCS_BUCKET": "$$sc:${resource:${name}.storage-bucket}",
+			},
+			"bucketRoles": []any{
+				map[string]any{"bucket": "$$sc:${resource:${name}.storage-bucket}", "role": "roles/storage.objectAdmin"},
+			},
+			"roles": []string{"roles/logging.viewer", "roles/monitoring.viewer", "roles/run.viewer"},
+			"schedules": []any{
+				map[string]any{
+					"name":     "hc-tick",
+					"cron":     "*/5 * * * *",
+					"path":     "/api/v1/scheduler/healthcheck/tick",
+					"method":   http.MethodPost,
+					"body":     "{}",
+					"appToken": "$$sc:${resource:${name}.scheduler-token}",
+				},
 			},
 		},
 		"env": map[string]any{
@@ -353,6 +389,9 @@ func (p *observatoryPlugin) Schema(_ context.Context, _ *scpluginv1.SchemaReques
 			observatoryApi.ResourceType: {Values: []string{
 				// Template-side overlays.
 				"image", "env", "ingressRoutes", "imagePullSecretRef", "cloudExtras",
+				// GCP cloudrun template block (maxInstances, env, roles,
+				// schedules, ...); see the defaults above.
+				"cloudrun",
 				// Compute shape — operator wins over the defaults above.
 				"maxMemory", "timeout",
 				// Component-specific top-level keys.
@@ -514,11 +553,17 @@ func (p *observatoryPlugin) Provision(stdctx context.Context, req *scpluginv1.Pr
 		return nil, err
 	}
 	defer runtime.Settle(rctx, &resp, &err)
-	p.progress.Info("provision", fmt.Sprintf(
-		"observatory component %q provisioned via the dispatched template (nothing further to do)",
-		req.GetResourceName(),
-	))
-	return &scpluginv1.ProvisionResponse{}, nil
+	if u, ok := observatory.DeployedServiceURL(req.GetDependencyOutputsJson()); ok {
+		rctx.Pulumi.Export(observatory.ServiceURLExport(req.GetResourceName()), sdk.String(u))
+		p.progress.Info("provision", fmt.Sprintf("observatory component %q: service URL %s", req.GetResourceName(), u))
+	} else {
+		p.progress.Warn("provision", fmt.Sprintf("observatory component %q: no dispatched service URL; consumers need ingress.hostname", req.GetResourceName()))
+	}
+	outputs, herr := runtime.HarvestExports(stdctx, rctx.Pulumi)
+	if herr != nil {
+		return nil, fmt.Errorf("harvest provision exports: %w", herr)
+	}
+	return &scpluginv1.ProvisionResponse{Outputs: outputs}, nil
 }
 
 // ComputeProcess fires once per consumer that lists this component in
@@ -615,21 +660,26 @@ func (p *observatoryPlugin) ComputeProcess(stdctx context.Context, req *scplugin
 	return resp, err
 }
 
-// PreDestroy fires when the component's OWN resource is destroyed —
-// NOT when a consumer is.
+// PreDestroy fires for the component's own resource and, because SC core
+// calls every loaded plugin's PreDestroy on a child destroy too, for each
+// consumer stack being destroyed.
 //
-// There is no "consumer destroyed" event on the plugin bus, which is
-// why the service ships DELETE /api/v1/services/{stack} for operators
-// and a staleness badge for everything else. Nothing to clean up here:
-// observatory mints no credentials and the registry lives in the
-// operator's own bucket, which they may want to keep.
+// It does not deregister the consumer. DELETE /api/v1/services/{stack}
+// accepts an operator token or a register/deregister token for that
+// stack, and PreDestroy has neither: it receives the child's own stack
+// outputs, client descriptor and destroy params. ComputeProcess cannot
+// leave a token in those outputs (ComputeProcessResponse carries env
+// vars, placeholders, urn and tpl extensions; core re-exports plugin
+// outputs only for Provision), the signingKey lives in the parent
+// stack, and SCCore.ResolveSecret is unimplemented. Retiring a destroyed
+// consumer is the operator's DELETE until core forwards such a token.
 func (p *observatoryPlugin) PreDestroy(_ context.Context, req *scpluginv1.PreDestroyRequest) (*scpluginv1.PreDestroyResponse, error) {
 	// PreDestroyRequest carries the resource TYPE and the stack header,
 	// but no resource name — so the log line identifies the component by
 	// type + stack rather than inventing a name.
 	p.progress.Info("pre-destroy", fmt.Sprintf(
-		"observatory component (type %q, stack %q): registry data is left in place in the operator's bucket; consumers are not notified (no consumer-destroy event exists on the plugin bus)",
-		req.GetResourceType(), req.GetHeader().GetStackName(),
+		"observatory pre-destroy (type %q, stack %q): registry data is left in place; a destroyed consumer is retired with DELETE /api/v1/services/%s (operator token)",
+		req.GetResourceType(), req.GetHeader().GetStackName(), req.GetHeader().GetStackName(),
 	))
 	return &scpluginv1.PreDestroyResponse{}, nil
 }

@@ -17,6 +17,7 @@ const (
 	CloudAWS        = "aws"
 	CloudYandex     = "yandex"
 	CloudKubernetes = "kubernetes"
+	CloudGCP        = "gcp"
 )
 
 // TelemetrySource is one queryable telemetry handle for a deployed

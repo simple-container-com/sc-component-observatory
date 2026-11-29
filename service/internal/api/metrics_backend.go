@@ -41,7 +41,7 @@ func SetStoreBackend(name string) {
 		// registerer. The sync.Once bounds that.
 		prometheus.MustRegister(storeBackend)
 	})
-	for _, b := range []string{"s3", "goembedb"} {
+	for _, b := range []string{"s3", "gcs", "filesystem", "goembedb"} {
 		if b == name {
 			storeBackend.WithLabelValues(b).Set(1)
 		} else {
