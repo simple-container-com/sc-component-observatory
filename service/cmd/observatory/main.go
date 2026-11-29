@@ -240,11 +240,7 @@ func run() error {
 	// Unauthenticated: health + the session probe + login/logout. The
 	// probe MUST be outside the auth group or the SPA cannot ask
 	// "am I logged in?" without already being logged in.
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		fmt.Fprintf(w, `{"status":"ok","version":%q,"commit":%q}`, version, commit)
-	})
+	registerHealth(mux, version, commit)
 	mux.HandleFunc("GET /api/v1/session", session.Session)
 	mux.HandleFunc("POST /api/v1/login", session.Login)
 	mux.HandleFunc("POST /api/v1/logout", session.Logout)
@@ -382,6 +378,18 @@ func run() error {
 // envInt reads an integer env var, falling back on absent or garbage
 // input rather than failing the boot — these are tuning knobs, and a
 // typo in one should not take the dashboard down.
+// registerHealth serves the unauthenticated probe on /healthz and on /health:
+// Cloud Run reserves paths ending in z on *.run.app.
+func registerHealth(mux *http.ServeMux, version, commit string) {
+	h := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprintf(w, `{"status":"ok","version":%q,"commit":%q}`, version, commit)
+	}
+	mux.HandleFunc("GET /healthz", h)
+	mux.HandleFunc("GET /health", h)
+}
+
 func envInt(name string, fallback int) int {
 	v := strings.TrimSpace(os.Getenv(name))
 	if v == "" {

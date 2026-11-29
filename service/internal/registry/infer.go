@@ -92,7 +92,7 @@ func DeriveSources(stack, template, region string) []TelemetrySource {
 		return gcpSources(GCPResourceCloudRun, "service_name", stack)
 
 	case "gke-autopilot", "gcp-gke-autopilot":
-		return gcpSources(GCPResourceK8sContainer, "namespace_name", stack)
+		return gcpSources(GCPResourceK8sContainer, "namespace_name", gkeNamespacePrefix(stack))
 	}
 
 	// Yandex log groups are referenced by id, and k8s namespace/selector
@@ -164,6 +164,16 @@ func ecsSources(stack, region string) []TelemetrySource {
 			"ServiceName": awsResName(simple, "svc"),
 		},
 	}}
+}
+
+// gkeNamespacePrefix drops the "--<env>" suffix: the gke-autopilot template
+// names the namespace <stack> or <stack>-<env>, never <stack>--<env>, so the
+// registry's "<stack>--<env>" would never prefix-match it.
+func gkeNamespacePrefix(stack string) string {
+	if i := strings.LastIndex(stack, "--"); i > 0 {
+		return stack[:i]
+	}
+	return stack
 }
 
 // gcpSources derives Cloud Logging / Monitoring handles for a GCP

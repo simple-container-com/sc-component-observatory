@@ -121,7 +121,11 @@ func (p *Processor) Process(ctx *sdk.Context, _ api.Stack, input api.ResourceInp
 
 	serviceURL, err := p.readServiceURL(input, params)
 	if err != nil {
-		return nil, errors.Wrapf(err, "component %q unable to resolve service URL", resName)
+		parentURL, perr := parentServiceURL(ctx, stackName, resName, params.ParentStack)
+		if perr != nil {
+			return nil, errors.Wrapf(errors.Errorf("%v; %v", err, perr), "component %q unable to resolve service URL", resName)
+		}
+		serviceURL = parentURL
 	}
 	signingKey, err := p.readSigningKey(input)
 	if err != nil {

@@ -146,11 +146,11 @@ func TestInferSources_ReturnsNothingRatherThanGuessing(t *testing.T) {
 
 func TestInferSources_GCP(t *testing.T) {
 	for _, tc := range []struct {
-		template, resource, label string
+		template, resource, label, want string
 	}{
-		{"cloudrun", GCPResourceCloudRun, "service_name"},
-		{"gke-autopilot", GCPResourceK8sContainer, "namespace_name"},
-		{"gcp-gke-autopilot", GCPResourceK8sContainer, "namespace_name"},
+		{"cloudrun", GCPResourceCloudRun, "service_name", "forge-api--staging"},
+		{"gke-autopilot", GCPResourceK8sContainer, "namespace_name", "forge-api"},
+		{"gcp-gke-autopilot", GCPResourceK8sContainer, "namespace_name", "forge-api"},
 	} {
 		got := InferSources("Forge-API--staging", tc.template, "eu-central-1")
 		if len(got) != 2 {
@@ -163,12 +163,37 @@ func TestInferSources_GCP(t *testing.T) {
 			if s.Ref != tc.resource {
 				t.Errorf("%s: ref = %q, want %q", tc.template, s.Ref, tc.resource)
 			}
-			if s.Dims[tc.label] != "forge-api--staging" || s.Dims["match"] != "prefix" {
+			if s.Dims[tc.label] != tc.want || s.Dims["match"] != "prefix" {
 				t.Errorf("%s: dims = %v", tc.template, s.Dims)
 			}
 			if s.Region != "" {
 				t.Errorf("%s: the component's storage region must not become a GCP location, got %q", tc.template, s.Region)
 			}
+		}
+	}
+}
+
+func TestGKENamespacePrefix(t *testing.T) {
+	for stack, want := range map[string]string{
+		"scc-gke-app--staging": "scc-gke-app",
+		"a--b--production":     "a--b",
+		"plain":                "plain",
+	} {
+		if got := gkeNamespacePrefix(stack); got != want {
+			t.Errorf("gkeNamespacePrefix(%q) = %q, want %q", stack, got, want)
+		}
+	}
+}
+
+func TestGKESourcesMatchTheNamespace(t *testing.T) {
+	for _, s := range InferSources("scc-gke-app--staging", "gke-autopilot", "eu") {
+		if s.Dims["namespace_name"] != "scc-gke-app" {
+			t.Fatalf("namespace dim = %q: SC names the namespace scc-gke-app, so a scc-gke-app--staging prefix matches nothing", s.Dims["namespace_name"])
+		}
+	}
+	for _, s := range InferSources("scc-run-app--staging", "cloudrun", "eu") {
+		if s.Dims["service_name"] != "scc-run-app--staging" {
+			t.Fatalf("cloud run service dim changed: %q", s.Dims["service_name"])
 		}
 	}
 }

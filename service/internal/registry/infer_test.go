@@ -232,20 +232,45 @@ func TestWithDerivedSources_UsesTheRecordedRegion(t *testing.T) {
 
 func TestDeriveSources_GCP(t *testing.T) {
 	for _, tc := range []struct {
-		template, resource, label string
+		template, resource, label, want string
 	}{
-		{"cloudrun", GCPResourceCloudRun, "service_name"},
-		{"gke-autopilot", GCPResourceK8sContainer, "namespace_name"},
-		{"gcp-gke-autopilot", GCPResourceK8sContainer, "namespace_name"},
+		{"cloudrun", GCPResourceCloudRun, "service_name", "svc--staging"},
+		{"gke-autopilot", GCPResourceK8sContainer, "namespace_name", "svc"},
+		{"gcp-gke-autopilot", GCPResourceK8sContainer, "namespace_name", "svc"},
 	} {
 		got := DeriveSources("Svc--staging", tc.template, "eu-central-1")
 		if len(got) != 2 || got[0].Kind != KindGCPLogging || got[1].Kind != KindGCPMonitoring {
 			t.Fatalf("%s: got %+v", tc.template, got)
 		}
 		for _, s := range got {
-			if s.Ref != tc.resource || s.Dims[tc.label] != "svc--staging" || s.Dims["match"] != "prefix" || s.Region != "" {
+			if s.Ref != tc.resource || s.Dims[tc.label] != tc.want || s.Dims["match"] != "prefix" || s.Region != "" {
 				t.Errorf("%s: source %+v", tc.template, s)
 			}
+		}
+	}
+}
+
+func TestGKENamespacePrefix(t *testing.T) {
+	for stack, want := range map[string]string{
+		"scc-gke-app--staging": "scc-gke-app",
+		"a--b--production":     "a--b",
+		"plain":                "plain",
+	} {
+		if got := gkeNamespacePrefix(stack); got != want {
+			t.Errorf("gkeNamespacePrefix(%q) = %q, want %q", stack, got, want)
+		}
+	}
+}
+
+func TestGKESourcesMatchTheNamespace(t *testing.T) {
+	for _, s := range DeriveSources("scc-gke-app--staging", "gke-autopilot", "eu") {
+		if s.Dims["namespace_name"] != "scc-gke-app" {
+			t.Fatalf("namespace dim = %q: SC names the namespace scc-gke-app, so a scc-gke-app--staging prefix matches nothing", s.Dims["namespace_name"])
+		}
+	}
+	for _, s := range DeriveSources("scc-run-app--staging", "cloudrun", "eu") {
+		if s.Dims["service_name"] != "scc-run-app--staging" {
+			t.Fatalf("cloud run service dim changed: %q", s.Dims["service_name"])
 		}
 	}
 }

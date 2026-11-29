@@ -181,8 +181,12 @@ var componentDefaultsJSON = func() []byte {
 			"maxInstances": 1,
 			"concurrency":  80,
 			"cpuIdle":      true,
-			"storage":      map[string]any{"type": "gcs"},
+			// Org Domain Restricted Sharing rejects allUsers; the service has its own auth.
+			"invoker": "public-iam-disabled",
+			"storage": map[string]any{"type": "gcs"},
 			"env": map[string]any{
+				// *.run.app answers /healthz itself; /healthz stays a fallback.
+				"HEALTHCHECK_PATH":    "/health",
 				"GOEMBEDB_S3_BUCKET":  "",
 				"STORAGE_REGION":      "",
 				"GOEMBEDB_GCS_BUCKET": "$$sc:${resource:${name}.storage-bucket}",
@@ -549,11 +553,17 @@ func (p *observatoryPlugin) Provision(stdctx context.Context, req *scpluginv1.Pr
 		return nil, err
 	}
 	defer runtime.Settle(rctx, &resp, &err)
-	p.progress.Info("provision", fmt.Sprintf(
-		"observatory component %q provisioned via the dispatched template (nothing further to do)",
-		req.GetResourceName(),
-	))
-	return &scpluginv1.ProvisionResponse{}, nil
+	if u, ok := observatory.DeployedServiceURL(req.GetDependencyOutputsJson()); ok {
+		rctx.Pulumi.Export(observatory.ServiceURLExport(req.GetResourceName()), sdk.String(u))
+		p.progress.Info("provision", fmt.Sprintf("observatory component %q: service URL %s", req.GetResourceName(), u))
+	} else {
+		p.progress.Warn("provision", fmt.Sprintf("observatory component %q: no dispatched service URL; consumers need ingress.hostname", req.GetResourceName()))
+	}
+	outputs, herr := runtime.HarvestExports(stdctx, rctx.Pulumi)
+	if herr != nil {
+		return nil, fmt.Errorf("harvest provision exports: %w", herr)
+	}
+	return &scpluginv1.ProvisionResponse{Outputs: outputs}, nil
 }
 
 // ComputeProcess fires once per consumer that lists this component in
