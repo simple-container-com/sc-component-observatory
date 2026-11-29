@@ -18,7 +18,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.50.5
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/prometheus/client_golang v1.25.0
-	github.com/simple-container-com/go-aws-lambda-sdk v0.0.0-20261129195556-f1952013b57e
+	github.com/simple-container-com/go-aws-lambda-sdk v0.0.0-20261129211138-0d4f20c9a2ab
 	go.mongodb.org/mongo-driver v1.17.10
 	google.golang.org/api v0.317.0
 	google.golang.org/genproto v0.0.0-20261012220534-4341edf3f941
@@ -41,7 +41,7 @@ require (
 // from this repo's own SC registry (`.sc/secrets.yaml`, decrypted with
 // the single org-level SC_CONFIG) and reach the Docker build as a buildx
 // secret mount — Dockerfile stage `go-builder`.
-replace github.com/FerretDB/FerretDB => github.com/simple-container-com/go-embedb v0.0.0-20261129195559-9d6a7636316f
+replace github.com/FerretDB/FerretDB => github.com/simple-container-com/go-embedb v0.0.0-20261129211143-2043f0c4747c
 
 require (
 	cel.dev/expr v0.25.3 // indirect
