@@ -44,6 +44,8 @@ func newLoggingAdapter(ctx context.Context) (logsAPI, error) {
 	return &loggingAdapter{c: c}, nil
 }
 
+func (a *loggingAdapter) Close() error { return a.c.Close() }
+
 func (a *loggingAdapter) ListLogEntries(ctx context.Context, req *loggingpb.ListLogEntriesRequest) ([]*loggingpb.LogEntry, string, error) {
 	r := proto.Clone(req).(*loggingpb.ListLogEntriesRequest)
 	token, size := r.GetPageToken(), int(r.GetPageSize())
@@ -62,6 +64,8 @@ func newMonitoringAdapter(ctx context.Context) (metricsAPI, error) {
 	}
 	return &monitoringAdapter{c: c}, nil
 }
+
+func (a *monitoringAdapter) Close() error { return a.c.Close() }
 
 func (a *monitoringAdapter) ListTimeSeries(ctx context.Context, req *monitoringpb.ListTimeSeriesRequest) ([]*monitoringpb.TimeSeries, error) {
 	it := a.c.ListTimeSeries(ctx, req)
@@ -94,6 +98,10 @@ func newRunAdapter(ctx context.Context) (runAPI, error) {
 		return nil, err
 	}
 	return &runAdapter{services: s, revisions: r}, nil
+}
+
+func (a *runAdapter) Close() error {
+	return errors.Join(a.services.Close(), a.revisions.Close())
 }
 
 func (a *runAdapter) ListServices(ctx context.Context, parent string) ([]*runpb.Service, error) {

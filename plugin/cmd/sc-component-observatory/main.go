@@ -14,8 +14,8 @@
 //	                  as env without the operator writing any.
 //	ComputeProcess  — fires per consumer that lists this component in
 //	                  `uses:`; push-registers the deploy.
-//	PreDestroy      — best-effort cleanup when the component itself is
-//	                  torn down.
+//	PreDestroy      : log only, for the component and for each consumer
+//	                  destroy; deregistration needs an operator token.
 //
 // Provision is a near-no-op: SC core's Path A sidecar dispatches the
 // operator-chosen compute template (aws-lambda, etc.) BEFORE this
@@ -660,21 +660,26 @@ func (p *observatoryPlugin) ComputeProcess(stdctx context.Context, req *scplugin
 	return resp, err
 }
 
-// PreDestroy fires when the component's OWN resource is destroyed —
-// NOT when a consumer is.
+// PreDestroy fires for the component's own resource and, because SC core
+// calls every loaded plugin's PreDestroy on a child destroy too, for each
+// consumer stack being destroyed.
 //
-// There is no "consumer destroyed" event on the plugin bus, which is
-// why the service ships DELETE /api/v1/services/{stack} for operators
-// and a staleness badge for everything else. Nothing to clean up here:
-// observatory mints no credentials and the registry lives in the
-// operator's own bucket, which they may want to keep.
+// It does not deregister the consumer. DELETE /api/v1/services/{stack}
+// accepts an operator token or a register/deregister token for that
+// stack, and PreDestroy has neither: it receives the child's own stack
+// outputs, client descriptor and destroy params. ComputeProcess cannot
+// leave a token in those outputs (ComputeProcessResponse carries env
+// vars, placeholders, urn and tpl extensions; core re-exports plugin
+// outputs only for Provision), the signingKey lives in the parent
+// stack, and SCCore.ResolveSecret is unimplemented. Retiring a destroyed
+// consumer is the operator's DELETE until core forwards such a token.
 func (p *observatoryPlugin) PreDestroy(_ context.Context, req *scpluginv1.PreDestroyRequest) (*scpluginv1.PreDestroyResponse, error) {
 	// PreDestroyRequest carries the resource TYPE and the stack header,
 	// but no resource name — so the log line identifies the component by
 	// type + stack rather than inventing a name.
 	p.progress.Info("pre-destroy", fmt.Sprintf(
-		"observatory component (type %q, stack %q): registry data is left in place in the operator's bucket; consumers are not notified (no consumer-destroy event exists on the plugin bus)",
-		req.GetResourceType(), req.GetHeader().GetStackName(),
+		"observatory pre-destroy (type %q, stack %q): registry data is left in place; a destroyed consumer is retired with DELETE /api/v1/services/%s (operator token)",
+		req.GetResourceType(), req.GetHeader().GetStackName(), req.GetHeader().GetStackName(),
 	))
 	return &scpluginv1.PreDestroyResponse{}, nil
 }

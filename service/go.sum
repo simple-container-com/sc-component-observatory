@@ -306,10 +306,10 @@ github.com/rogpeppe/go-internal v1.14.1 h1:UQB4HGPB6osV0SQTLymcB4TgvyWu6ZyliaW0t
 github.com/rogpeppe/go-internal v1.14.1/go.mod h1:MaRKkUm5W0goXpeCfT7UZI6fk/L7L7so1lCWt35ZSgc=
 github.com/samber/lo v1.46.0 h1:w8G+oaCPgz1PoCJztqymCFaKwXt+5cCXn51uPxExFfQ=
 github.com/samber/lo v1.46.0/go.mod h1:RmDH9Ct32Qy3gduHQuKJ3gW1fMHAnE/fAzQuf6He5cU=
-github.com/simple-container-com/go-aws-lambda-sdk v0.0.0-20261129110927-7d558af6c5ba h1:FJCBZY8HQDp4pWvCbBB21/K0+c2ngT6NGNsv1hoOYyY=
-github.com/simple-container-com/go-aws-lambda-sdk v0.0.0-20261129110927-7d558af6c5ba/go.mod h1:6d9jYJcsJNqQ4PdcLzy2eTzvT+jfJfm4XEdBzZ8MWnk=
-github.com/simple-container-com/go-embedb v0.0.0-20261129111416-7796227cbc77 h1:ZQjJncSD+46cEXG/OVVIJSS5kVt/Z127PUn75EzZPSc=
-github.com/simple-container-com/go-embedb v0.0.0-20261129111416-7796227cbc77/go.mod h1:YAyPgUD+JHFIDEbATSkHXZX1PAb7SNpodLJTy8/ZsDY=
+github.com/simple-container-com/go-aws-lambda-sdk v0.0.0-20261129182036-eac848159500 h1:64uwMBY+G5iSMNiBJSzq/Y7oXrewRWKZ4SUB06HsGy4=
+github.com/simple-container-com/go-aws-lambda-sdk v0.0.0-20261129182036-eac848159500/go.mod h1:6d9jYJcsJNqQ4PdcLzy2eTzvT+jfJfm4XEdBzZ8MWnk=
+github.com/simple-container-com/go-embedb v0.0.0-20261129182039-816af3ea4368 h1:5EZjIHfHVtNBgOsHRLY4sIXHnzAhLRglKWZ0LzNCKRI=
+github.com/simple-container-com/go-embedb v0.0.0-20261129182039-816af3ea4368/go.mod h1:YAyPgUD+JHFIDEbATSkHXZX1PAb7SNpodLJTy8/ZsDY=
 github.com/spiffe/go-spiffe/v2 v2.8.1 h1:eXZMLsu+3MLEPJyGJkolqtVrteZfQdUpOWj6LTiDl/E=
 github.com/spiffe/go-spiffe/v2 v2.8.1/go.mod h1:47Q0Q9/AqGha8QLHp+kxpH4Wca7X7EnOtlIJy3mxZ3U=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=

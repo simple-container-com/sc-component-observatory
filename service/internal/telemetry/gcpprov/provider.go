@@ -83,8 +83,25 @@ func (p *Provider) now() time.Time {
 
 func (p *Provider) Name() string { return registry.CloudGCP }
 
+// Capabilities reports logs and metrics. Workloads is false: it reads
+// Cloud Run only (a GKE service gets Unsupported), and no route serves it
+// yet, so advertising it would promise a view no GCP service can open.
 func (p *Provider) Capabilities() telemetry.Capabilities {
-	return telemetry.Capabilities{Logs: true, Metrics: true, Workloads: true}
+	return telemetry.Capabilities{Logs: true, Metrics: true, Workloads: false}
+}
+
+// Close releases every client this provider opened.
+func (p *Provider) Close() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var errs []error
+	for _, c := range []any{p.logs, p.metrics, p.run} {
+		if cl, ok := c.(interface{ Close() error }); ok {
+			errs = append(errs, cl.Close())
+		}
+	}
+	p.logs, p.metrics, p.run = nil, nil, nil
+	return errors.Join(errs...)
 }
 
 func (p *Provider) logsClient(ctx context.Context) (logsAPI, error) {

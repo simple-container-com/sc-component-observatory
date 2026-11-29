@@ -54,7 +54,7 @@ type MigrationConfig struct {
 	// ExcludePrefix is the SINK's own replication prefix inside the
 	// source bucket, and keys under it are not migration input.
 	// Normally storage.DefaultGoEmbedS3Prefix, resolved once at boot
-	// (cmd/observatory: goEmbedS3Prefix) so boot and migration cannot
+	// (cmd/observatory: goEmbedPrefix) so boot and migration cannot
 	// disagree. Empty means "exclude nothing" — correct for a source
 	// bucket that is not also the replication target, and the right
 	// default for tests that construct a MigrationConfig directly.

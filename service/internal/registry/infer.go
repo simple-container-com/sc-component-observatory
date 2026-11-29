@@ -231,6 +231,7 @@ func awsResName(name, suffix string) string {
 //   - No handles at all get a derivation, flagged as inferred. Cheap,
 //     and it covers a record written before the plugin derived anything.
 func WithDerivedSources(rec ServiceRecord) ServiceRecord {
+	rec.Cloud = normalizedCloud(rec)
 	if len(rec.Sources) > 0 && !rec.Inferred {
 		return rec
 	}
@@ -244,6 +245,18 @@ func WithDerivedSources(rec ServiceRecord) ServiceRecord {
 	rec.Sources = derived
 	rec.Inferred = true
 	return rec
+}
+
+// normalizedCloud routes a GCP template to the GCP provider. Records
+// registered before gke-autopilot moved from "kubernetes" to "gcp" keep
+// the old cloud until the consumer redeploys; their derived handles are
+// GCP ones, so the provider lookup has to follow the template too.
+func normalizedCloud(rec ServiceRecord) string {
+	switch strings.ToLower(strings.TrimSpace(rec.Template)) {
+	case "cloudrun", "gcp-cloudrun", "gke-autopilot", "gcp-gke-autopilot":
+		return CloudGCP
+	}
+	return rec.Cloud
 }
 
 // regionFor picks the region a derived handle should name. Empty is a

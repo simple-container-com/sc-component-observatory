@@ -381,3 +381,39 @@ func jsonTags(t reflect.Type) map[string]bool {
 	}
 	return out
 }
+
+func TestDelete_ConsumerMayDeregisterOnlyItself(t *testing.T) {
+	cfg, store := newCfg()
+	m := mux(cfg)
+	for _, s := range []string{"mine--staging", "other--staging"} {
+		if rr := do(t, m, "POST", "/api/v1/services/register", jwtFor(t, "register", s), registerBody(s, "v1", true)); rr.Code != http.StatusOK {
+			t.Fatalf("seed %s: %d", s, rr.Code)
+		}
+	}
+
+	if rr := do(t, m, "DELETE", "/api/v1/services/other--staging", "", nil); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated deregister: %d, want 401", rr.Code)
+	}
+	for _, op := range []string{"register", "deregister", "scheduler"} {
+		if rr := do(t, m, "DELETE", "/api/v1/services/other--staging", jwtFor(t, op, "mine--staging"), nil); rr.Code != http.StatusForbidden {
+			t.Fatalf("%s token for another stack: %d, want 403", op, rr.Code)
+		}
+	}
+	if rr := do(t, m, "DELETE", "/api/v1/services/other--staging", jwtFor(t, "scheduler", "other--staging"), nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("scheduler token: %d, want 403", rr.Code)
+	}
+	if _, found, _ := store.Get(context.Background(), "other--staging"); !found {
+		t.Fatal("a refused deregister removed the record")
+	}
+
+	if rr := do(t, m, "DELETE", "/api/v1/services/mine--staging", jwtFor(t, "deregister", "mine--staging"), nil); rr.Code != http.StatusOK {
+		t.Fatalf("own deregister: %d", rr.Code)
+	}
+	if _, found, _ := store.Get(context.Background(), "mine--staging"); found {
+		t.Fatal("record survived its own deregister")
+	}
+	rr := do(t, m, "GET", "/api/v1/services", jwtFor(t, "operator", ""), nil)
+	if strings.Contains(rr.Body.String(), "mine--staging") || !strings.Contains(rr.Body.String(), "other--staging") {
+		t.Fatalf("list after deregister = %s", rr.Body.String())
+	}
+}

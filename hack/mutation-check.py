@@ -157,6 +157,33 @@ MUTATIONS = [
      "if false {",
      "TestRegister_RejectsCrossTenantToken", 1),
 
+    # The probe history is a fleet-wide read. Every consumer holds a valid
+    # register token, so without the operator gate any tenant could read
+    # every other tenant's probe timeline.
+    ("auth", "health history open to any valid token", HEALTH, API_PKG,
+     "\tif !requireOperator(w, r) {\n\t\treturn\n\t}\n\tstack := pathParam(r, \"stack\")",
+     "\tstack := pathParam(r, \"stack\")",
+     "TestHistory_RequiresOperatorOp", 1),
+
+    # When X-SC-Authorization is present it is the only app credential.
+    # Falling back to Authorization would let a request with a broken app
+    # header ride on whatever else it carries.
+    ("auth", "invalid X-SC-Authorization falls back to Authorization", HTTPMW, API_PKG,
+     '\t\t\treturn strings.TrimPrefix(v, "Bearer ")\n\t\t}\n\t\treturn ""\n\t}',
+     '\t\t\treturn strings.TrimPrefix(v, "Bearer ")\n\t\t}\n\t}',
+     "TestJWTMiddleware_AppAuthHeader", 1),
+
+    # Deregistration by a consumer is scoped to its own stack. Dropping
+    # the tenant match lets any consumer delete any other's record.
+    ("auth", "deregister accepts another stack's token", SERVICES, API_PKG,
+     '&& claims.Tenant != "" && claims.Tenant == stack', "",
+     "TestDelete_ConsumerMayDeregisterOnlyItself", 1),
+
+    ("auth", "deregister accepts any op for the own stack", SERVICES, API_PKG,
+     "\treturn (claims.Op == OpRegister || claims.Op == OpDeregister) && claims.Tenant",
+     "\treturn claims.Tenant",
+     "TestDelete_ConsumerMayDeregisterOnlyItself", 1),
+
     # ------------------------------------------------------------- migration
     # The S3 → go-embedb migration is NOT behind the service JWT — it
     # is gated by ADMIN_MIGRATION_TOKEN on a separate header. The
@@ -281,7 +308,7 @@ TEST_FILE_PREFIXES = (
     "arn_exit_test.go:",
     "services_test.go:", "deploys_test.go:", "health_tick_auth_test.go:",
     "metrics_test.go:", "logs_test.go:", "migration_test.go:",
-    "config_test.go:", "tenant_env_test.go:",
+    "config_test.go:", "tenant_env_test.go:", "app_auth_header_test.go:",
     "schema_test.go:", "version_wire_test.go:",
 )
 COMPILE_MARKERS = ("build failed", "undefined:", "declared and not used", "cannot use")

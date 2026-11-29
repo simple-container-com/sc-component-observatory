@@ -40,6 +40,8 @@ func (p *Provider) Workloads(ctx context.Context, q telemetry.WorkloadQuery) ([]
 	}
 
 	out := []telemetry.Workload{}
+	listed := map[string][]*runpb.Service{}
+	reported := map[string]bool{}
 	for _, t := range targets {
 		region := t.region
 		if region == "" {
@@ -49,18 +51,22 @@ func (p *Provider) Workloads(ctx context.Context, q telemetry.WorkloadQuery) ([]
 			return nil, &telemetry.UnavailableError{Reason: "no Cloud Run location is known for " + t.desc + " (set GOOGLE_CLOUD_REGION or record a region)"}
 		}
 		want := t.labels["service_name"]
-		services, err := api.ListServices(ctx, fmt.Sprintf("projects/%s/locations/%s", t.project, region))
-		if err != nil {
-			if isNotFound(err) {
-				continue
+		parent := fmt.Sprintf("projects/%s/locations/%s", t.project, region)
+		services, done := listed[parent]
+		if !done {
+			var err error
+			services, err = api.ListServices(ctx, parent)
+			if err != nil && !isNotFound(err) {
+				return nil, classify(err, "Cloud Run Admin API", RoleRun)
 			}
-			return nil, classify(err, "Cloud Run Admin API", RoleRun)
+			listed[parent] = services
 		}
 		for _, svc := range services {
 			short := lastSegment(svc.GetName())
-			if !(short == want || (t.prefix && strings.HasPrefix(short, want))) {
+			if !(short == want || (t.prefix && strings.HasPrefix(short, want))) || reported[svc.GetName()] {
 				continue
 			}
+			reported[svc.GetName()] = true
 			out = append(out, serviceWorkload(svc))
 			revs, err := api.ListRevisions(ctx, svc.GetName())
 			if err != nil {

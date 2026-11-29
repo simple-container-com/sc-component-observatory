@@ -163,4 +163,6 @@ const (
 	OpRegister  = "register"
 	OpOperator  = "operator"
 	OpScheduler = "scheduler"
+	// OpDeregister retires the one stack named in the tenant claim.
+	OpDeregister = "deregister"
 )

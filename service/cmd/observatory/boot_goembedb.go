@@ -120,10 +120,9 @@ func bootGoEmbedOnce(logger *slog.Logger) (*goEmbed, error) {
 	}
 	if rep != nil {
 		cfg.ReplicationStorage = rep
-		logger.Info("goembedb replication configured",
-			"backend", rep.Backend, "bucket", rep.S3Bucket+rep.GCSBucket, "prefix", rep.S3Prefix+rep.GCSPrefix,
-			"region", rep.S3Region, "ackWaitLiveOnly", rep.AckWaitLiveOnly, "heartbeatTTL", rep.HeartbeatTTL,
-			"recoveryTimeout", rep.RecoveryTimeout)
+		logger.Info("goembedb replication configured", append(replicationLogAttrs(rep),
+			"ackWaitLiveOnly", rep.AckWaitLiveOnly, "heartbeatTTL", rep.HeartbeatTTL,
+			"recoveryTimeout", rep.RecoveryTimeout)...)
 	} else {
 		logger.Warn("GOEMBEDB_GCS_BUCKET and GOEMBEDB_S3_BUCKET unset: running single-node, no replication")
 	}
@@ -297,13 +296,29 @@ func applyReplicationKnobsFrom(rep *ferretdb.ReplicationStorageConfig, lambda bo
 	}
 }
 
-// goEmbedS3Prefix is the ONE place the replication prefix is resolved.
-// Both the boot path (which hands it to ferretdb) and the migration
-// endpoint (which must exclude it from the source listing) call this,
-// so an operator who overrides GOEMBEDB_S3_PREFIX cannot move the
+// goEmbedPrefix is the replication prefix the migration endpoint must
+// exclude from the source listing. It follows the backend
+// replicationFromEnv picks (GCS wins over S3), so an operator who
+// overrides GOEMBEDB_GCS_PREFIX or GOEMBEDB_S3_PREFIX cannot move the
 // replication records out from under the exclusion.
-func goEmbedS3Prefix() string {
-	return envOrDefault("GOEMBEDB_S3_PREFIX", storage.DefaultGoEmbedS3Prefix)
+func goEmbedPrefix(getenv func(string) string) string {
+	name := "GOEMBEDB_S3_PREFIX"
+	if getenv("GOEMBEDB_GCS_BUCKET") != "" {
+		name = "GOEMBEDB_GCS_PREFIX"
+	}
+	if v := getenv(name); v != "" {
+		return v
+	}
+	return storage.DefaultGoEmbedS3Prefix
+}
+
+// replicationLogAttrs names the bucket, prefix and (S3 only) region of
+// the backend actually in use.
+func replicationLogAttrs(rep *ferretdb.ReplicationStorageConfig) []any {
+	if rep.Backend == "gcs" {
+		return []any{"backend", rep.Backend, "bucket", rep.GCSBucket, "prefix", rep.GCSPrefix}
+	}
+	return []any{"backend", rep.Backend, "bucket", rep.S3Bucket, "prefix", rep.S3Prefix, "region", rep.S3Region}
 }
 
 func envOrDefault(name, def string) string {

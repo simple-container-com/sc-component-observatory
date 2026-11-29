@@ -104,3 +104,32 @@ func CursorFor(events []LogEvent) string {
 	}
 	return c.Encode()
 }
+
+// CursorAfter is CursorFor for a page that was itself read with prev. When
+// the boundary millisecond did not move, the ids prev already excluded
+// are carried over: they were delivered on an earlier page and the next
+// query still covers that millisecond.
+func CursorAfter(prev string, events []LogEvent) string {
+	next := CursorFor(events)
+	if prev == "" || next == "" {
+		return next
+	}
+	p, err := DecodeCursor(prev)
+	if err != nil {
+		return next
+	}
+	n, err := DecodeCursor(next)
+	if err != nil || n.BeforeMS != p.BeforeMS {
+		return next
+	}
+	have := map[string]bool{}
+	for _, id := range n.ExcludeIDs {
+		have[id] = true
+	}
+	for _, id := range p.ExcludeIDs {
+		if !have[id] {
+			n.ExcludeIDs = append(n.ExcludeIDs, id)
+		}
+	}
+	return n.Encode()
+}

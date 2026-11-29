@@ -48,7 +48,7 @@ type Capabilities struct {
 // a guess that misses renders as an empty log view — which reads as a
 // quiet service rather than a wrong lookup.
 type Provider interface {
-	// Name is the cloud token: "aws" | "yandex" | "kubernetes".
+	// Name is the cloud token: "aws" | "yandex" | "kubernetes" | "gcp".
 	Name() string
 
 	// Capabilities is what this implementation can serve today.

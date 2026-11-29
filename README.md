@@ -252,10 +252,13 @@ Prometheus text at `GET /metrics`, unauthenticated.
 | `GOEMBEDB_S3_BUCKET` | Shared replication bucket (e.g. `backup-archives--staging`). | `USE_GOEMBEDB=1`. **Hard-required on Lambda** — unset refuses to boot with `GOEMBEDB_S3_BUCKET is required on Lambda …`. On ECS / VM / local smoke it is optional (fall back to single-node sqlite). |
 | `GOEMBEDB_S3_PREFIX` | Key namespace in the bucket. | Optional. Default `sc-component-observatory/`. |
 | `GOEMBEDB_S3_REGION` | AWS region for the bucket. | Optional; falls back to `AWS_REGION`. |
+| `GOEMBEDB_GCS_BUCKET` | GCS replication bucket; wins over `GOEMBEDB_S3_BUCKET`. | Required on Cloud Run with `USE_GOEMBEDB=1`. |
+| `GOEMBEDB_GCS_PREFIX` | Key namespace in the GCS bucket; also what the migration endpoint excludes. | Optional. Default `sc-component-observatory/`. |
+| `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_REGION` | GCP telemetry provider project and default Cloud Run location. | Set by the cloudrun template. |
 | `GOEMBEDB_REPLSET_NAME` | Replica-set label. | Optional. Default `observatory`. |
 | `GOEMBEDB_SQLITE_DIR` | Local SQLite directory. | Optional. Default `/tmp/goembedb`. |
 | `GOEMBEDB_ACK_WAIT_LIVE_ONLY` | `1` forces Bug 13 Lambda semantics on. | Auto-set on Lambda; explicit only for non-Lambda smokes. |
-| `GOEMBEDB_HEARTBEAT_TTL` | Slot heartbeat TTL. | Optional. Defaults to `3m` on Lambda. |
+| `GOEMBEDB_HEARTBEAT_TTL` | Slot heartbeat TTL. | Optional. Defaults to `15m` on Lambda and Cloud Run (3x the 5-minute tick). |
 | `GOEMBEDB_MAX_REPLICAS` | Hard cap on writer slots. | Optional. Defaults to `10` on Lambda. |
 | `ADMIN_MIGRATION_TOKEN` | Enables `/admin/migrate-s3-to-goembedb`. Emitted by the plugin from the `migrationToken` config key, so it arrives as a SecretsManager ARN and is resolved at startup — do not set it under `env:` by hand. | Only during cutover. Unset to disable the route entirely. |
 

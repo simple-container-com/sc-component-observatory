@@ -61,7 +61,7 @@ var periodSteps = []time.Duration{
 // API floor); otherwise about 100 points across the window.
 func choosePeriod(start, end time.Time, requested time.Duration) time.Duration {
 	if requested > 0 {
-		return max(time.Minute, requested.Round(time.Minute))
+		return max(time.Minute, (requested + time.Minute - 1).Truncate(time.Minute))
 	}
 	want := end.Sub(start) / 100
 	for _, s := range periodSteps {

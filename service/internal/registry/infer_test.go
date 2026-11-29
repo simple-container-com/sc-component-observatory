@@ -274,3 +274,13 @@ func TestGKESourcesMatchTheNamespace(t *testing.T) {
 		}
 	}
 }
+
+func TestWithDerivedSources_NormalisesTheCloudOfAGCPTemplate(t *testing.T) {
+	out := WithDerivedSources(ServiceRecord{Stack: "svc--staging", Template: "gke-autopilot", Cloud: CloudKubernetes, Inferred: true})
+	if out.Cloud != CloudGCP {
+		t.Fatalf("Cloud = %q: a gke-autopilot record registered as kubernetes must route to the gcp provider", out.Cloud)
+	}
+	if out := WithDerivedSources(ServiceRecord{Stack: "svc--staging", Template: "kubernetes", Cloud: CloudKubernetes}); out.Cloud != CloudKubernetes {
+		t.Fatalf("Cloud = %q: a plain kubernetes record must keep its cloud", out.Cloud)
+	}
+}

@@ -5,15 +5,19 @@ package gcpprov
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"cloud.google.com/go/logging/apiv2/loggingpb"
 	ltype "google.golang.org/genproto/googleapis/logging/type"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/simple-container-com/sc-component-observatory/service/internal/registry"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/telemetry"
@@ -150,6 +154,9 @@ func (p *Provider) Logs(ctx context.Context, q telemetry.LogQuery) (telemetry.Lo
 			page.CapReason = res.capReason
 			full = true
 		}
+		if res.more {
+			full = true
+		}
 		merged = append(merged, res.events...)
 	}
 	if failed == len(targets) {
@@ -162,7 +169,7 @@ func (p *Provider) Logs(ctx context.Context, q telemetry.LogQuery) (telemetry.Lo
 		}
 		return merged[i].At.After(merged[j].At)
 	})
-	if len(merged) >= limit {
+	if len(merged) > limit {
 		full = true
 		merged = merged[:limit]
 	}
@@ -176,7 +183,7 @@ func (p *Provider) Logs(ctx context.Context, q telemetry.LogQuery) (telemetry.Lo
 		page.Events = merged
 	}
 	if full && len(merged) > 0 {
-		page.NextCursor = telemetry.CursorFor(merged)
+		page.NextCursor = telemetry.CursorAfter(q.Cursor, merged)
 	}
 	return page, nil
 }
@@ -187,6 +194,9 @@ type scanResult struct {
 	calls     int
 	capped    bool
 	capReason string
+	// more is set when the scan stopped at the limit with entries possibly
+	// left in the window.
+	more bool
 }
 
 func scanLogs(ctx context.Context, api logsAPI, t target, filter string, limit int, budget telemetry.Budget, exclude map[string]bool) (scanResult, error) {
@@ -204,13 +214,14 @@ func scanLogs(ctx context.Context, api logsAPI, t target, filter string, limit i
 		if err != nil {
 			return res, err
 		}
-		for _, e := range entries {
+		for i, e := range entries {
 			res.scanned++
-			if exclude[e.GetInsertId()] {
+			if exclude[entryID(e)] {
 				continue
 			}
 			res.events = append(res.events, toEvent(e, t.desc, budget.MaxMessageBytes))
 			if len(res.events) >= limit {
+				res.more = i < len(entries)-1 || next != ""
 				return res, nil
 			}
 		}
@@ -235,14 +246,39 @@ func toEvent(e *loggingpb.LogEntry, source string, maxMessage int) telemetry.Log
 		At:      e.GetTimestamp().AsTime().UTC(),
 		Message: msg,
 		Source:  source,
-		ID:      e.GetInsertId(),
+		ID:      entryID(e),
 		Stream:  entryStream(e),
 	}
 	if len(ev.Message) > maxMessage {
-		ev.Message = ev.Message[:maxMessage]
+		ev.Message = truncateUTF8(ev.Message, maxMessage)
 		ev.Truncated = true
 	}
 	return ev
+}
+
+// entryID is the insertId, or a deterministic stand-in when the entry has
+// none, so the cursor can exclude it at the boundary millisecond.
+func entryID(e *loggingpb.LogEntry) string {
+	if id := e.GetInsertId(); id != "" {
+		return id
+	}
+	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(e)
+	if err != nil {
+		b = []byte(fmt.Sprintf("%d|%s", e.GetTimestamp().AsTime().UnixNano(), entryMessage(e)))
+	}
+	sum := sha256.Sum256(b)
+	return "syn-" + hex.EncodeToString(sum[:12])
+}
+
+// truncateUTF8 cuts s to at most n bytes without splitting a rune.
+func truncateUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 func entryMessage(e *loggingpb.LogEntry) string {

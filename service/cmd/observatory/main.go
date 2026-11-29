@@ -163,11 +163,12 @@ func run() error {
 	)
 	useGoEmbedb := envOr("USE_GOEMBEDB", "") == "1"
 
-	// Always build the S3 source when STORAGE_TYPE=s3 (default), both
+	// Always build the object store when it is a bucket (s3 or gcs), both
 	// as the live backend and as the migration source. A deploy with
-	// USE_GOEMBEDB=1 but no S3 wiring is still valid — the migration
+	// USE_GOEMBEDB=1 but no bucket wiring is still valid; the migration
 	// just has no source to pull from.
-	if envOr("STORAGE_TYPE", "s3") == "s3" {
+	storageType := envOr("STORAGE_TYPE", "s3")
+	if isBucketStorage(storageType) {
 		s3Store, loc, serr := buildObjectStore(ctx)
 		if serr != nil && !useGoEmbedb {
 			return fmt.Errorf("object store: %w", serr)
@@ -202,7 +203,7 @@ func run() error {
 	if objects == nil {
 		return errors.New("no storage backend configured (USE_GOEMBEDB unset and buildObjectStore returned nil)")
 	}
-	api.SetStoreBackend(backendLabel(useGoEmbedb))
+	api.SetStoreBackend(backendLabel(useGoEmbedb, storageType))
 
 	// --- registry ----------------------------------------------------
 	metaType := envOr("METADATA_TYPE", "colocated")
@@ -264,7 +265,7 @@ func run() error {
 			// reads, so its own records would otherwise be enumerated
 			// as pending work. Resolved through the same helper the
 			// boot path uses, so the two cannot drift.
-			ExcludePrefix: goEmbedS3Prefix(),
+			ExcludePrefix: goEmbedPrefix(os.Getenv),
 			AdminToken:    migrationToken,
 		}
 		mux.HandleFunc("POST /admin/migrate-s3-to-goembedb", migration.Migrate)
@@ -348,7 +349,7 @@ func run() error {
 		"starting sc-component-observatory",
 		"version", version, "commit", commit,
 		"storage", location, "metadata", metaType,
-		"backend", backendLabel(useGoEmbedb),
+		"backend", backendLabel(useGoEmbedb, storageType),
 		"telemetry_clouds", logsCfg.Providers.Clouds(),
 		"operator_password_set", operatorPassword != "",
 		"self_url", os.Getenv("OBSERVATORY_SELF_URL"),
@@ -539,11 +540,21 @@ func envOr(name, fallback string) string {
 	return fallback
 }
 
-// backendLabel maps the boolean flag to the Prometheus label value the
-// gauge records. Centralised so the boot log and the gauge agree.
-func backendLabel(useGoEmbedb bool) string {
+// backendLabel is the Prometheus label value the gauge records: goembedb,
+// or the STORAGE_TYPE serving the live store. Centralised so the boot log
+// and the gauge agree.
+func backendLabel(useGoEmbedb bool, storageType string) string {
 	if useGoEmbedb {
 		return "goembedb"
 	}
-	return "s3"
+	if storageType == "" {
+		return "s3"
+	}
+	return storageType
+}
+
+// isBucketStorage reports a STORAGE_TYPE whose store doubles as the
+// migration source.
+func isBucketStorage(storageType string) bool {
+	return storageType == "s3" || storageType == "gcs"
 }
