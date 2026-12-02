@@ -74,6 +74,11 @@ type ServiceRecord struct {
 	// differ per template, not just per cloud.
 	Template string `bson:"template" json:"template"`
 
+	// TemplateType is Template's server.yaml `type:`. Template is an
+	// operator-chosen name; when the plugin could read the type, it is
+	// what cloud and telemetry derivation key on. Empty from older plugins.
+	TemplateType string `bson:"templateType,omitempty" json:"template_type,omitempty"`
+
 	// Version is the deployed version. In CI this is SC's CalVer,
 	// `YYYY.MM.DD-<short-sha>` — SC injects VERSION as a build arg on
 	// EVERY image build, so it is always present on a CI deploy. A

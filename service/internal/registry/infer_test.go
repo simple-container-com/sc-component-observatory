@@ -284,3 +284,29 @@ func TestWithDerivedSources_NormalisesTheCloudOfAGCPTemplate(t *testing.T) {
 		t.Fatalf("Cloud = %q: a plain kubernetes record must keep its cloud", out.Cloud)
 	}
 }
+
+func TestWithDerivedSources_TemplateTypeUnderArbitraryName(t *testing.T) {
+	got := WithDerivedSources(ServiceRecord{
+		Stack:        "app--staging",
+		Template:     "gke-ambient",
+		TemplateType: "gcp-gke-autopilot",
+	})
+	if got.Cloud != CloudGCP || !got.Inferred || len(got.Sources) != 2 {
+		t.Fatalf("record = %+v", got)
+	}
+	for _, s := range got.Sources {
+		if s.Ref != GCPResourceK8sContainer || s.Dims["namespace_name"] != "app" {
+			t.Errorf("source = %+v", s)
+		}
+	}
+
+	cr := WithDerivedSources(ServiceRecord{Stack: "api--prod", Template: "my-run", TemplateType: "cloudrun"})
+	if cr.Cloud != CloudGCP || len(cr.Sources) != 2 || cr.Sources[0].Ref != GCPResourceCloudRun {
+		t.Errorf("cloudrun record = %+v", cr)
+	}
+
+	byName := WithDerivedSources(ServiceRecord{Stack: "x--staging", Template: "gke-autopilot", TemplateType: "unknown"})
+	if byName.Cloud != CloudGCP || len(byName.Sources) != 2 {
+		t.Errorf("name fallback lost: %+v", byName)
+	}
+}

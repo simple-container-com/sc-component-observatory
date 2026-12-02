@@ -71,11 +71,20 @@ func CloudForTemplate(template string) (string, bool) {
 		return CloudYandex, true
 	case "cloudrun", "gcp-cloudrun", "gke-autopilot", "gcp-gke-autopilot":
 		return CloudGCP, true
-	case "kubernetes", "k8s-run":
+	case "kubernetes", "k8s-run", "kubernetes-cloudrun":
 		return CloudKubernetes, true
 	default:
 		return "", false
 	}
+}
+
+// TemplateKind picks what CloudForTemplate and InferSources switch on:
+// the server.yaml template TYPE when it is known, else the template NAME.
+func TemplateKind(templateType, templateName string) string {
+	if _, ok := CloudForTemplate(templateType); ok {
+		return strings.ToLower(strings.TrimSpace(templateType))
+	}
+	return templateName
 }
 
 // InferSources derives telemetry handles from deterministic naming,

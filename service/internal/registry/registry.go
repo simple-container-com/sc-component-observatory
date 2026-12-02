@@ -225,6 +225,9 @@ func Register(ctx context.Context, store Store, incoming ServiceRecord, now time
 		if rec.HealthPath == "" {
 			rec.HealthPath = existing.HealthPath
 		}
+		if rec.TemplateType == "" && rec.Template == existing.Template {
+			rec.TemplateType = existing.TemplateType
+		}
 	} else {
 		rec.FirstSeenAt = now
 	}

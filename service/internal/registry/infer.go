@@ -235,7 +235,7 @@ func WithDerivedSources(rec ServiceRecord) ServiceRecord {
 	if len(rec.Sources) > 0 && !rec.Inferred {
 		return rec
 	}
-	derived := DeriveSources(rec.Stack, rec.Template, regionFor(rec))
+	derived := DeriveSources(rec.Stack, templateKind(rec), regionFor(rec))
 	if len(derived) == 0 {
 		// Keep whatever is stored rather than blanking it: an
 		// underivable template here means this build knows less than the
@@ -252,11 +252,21 @@ func WithDerivedSources(rec ServiceRecord) ServiceRecord {
 // the old cloud until the consumer redeploys; their derived handles are
 // GCP ones, so the provider lookup has to follow the template too.
 func normalizedCloud(rec ServiceRecord) string {
-	switch strings.ToLower(strings.TrimSpace(rec.Template)) {
+	switch strings.ToLower(strings.TrimSpace(templateKind(rec))) {
 	case "cloudrun", "gcp-cloudrun", "gke-autopilot", "gcp-gke-autopilot":
 		return CloudGCP
 	}
 	return rec.Cloud
+}
+
+// templateKind is what derivation switches on: the template TYPE when the
+// plugin sent one DeriveSources knows, else the template name (records
+// from older plugins, and fleets whose templates are named after their type).
+func templateKind(rec ServiceRecord) string {
+	if len(DeriveSources("x--y", rec.TemplateType, "")) > 0 {
+		return rec.TemplateType
+	}
+	return rec.Template
 }
 
 // regionFor picks the region a derived handle should name. Empty is a

@@ -145,7 +145,7 @@ func TestDeriveTemplate_ReadsTheConsumerNotTheComponent(t *testing.T) {
 	if got := bare.deriveTemplate(nil); got != "" {
 		t.Errorf("without a client descriptor: deriveTemplate = %q, want empty", got)
 	}
-	if rec := bare.buildRecord(context.Background(), "forge-baas--staging", api.ResourceInput{Descriptor: own},
+	if rec := bare.buildRecord(context.Background(), "forge-baas--staging", "", api.ResourceInput{Descriptor: own},
 		collectorWith(nil), nil, []byte("k")); rec.Template != "" || rec.Cloud != "" || len(rec.Sources) != 0 {
 		t.Errorf("record built from the component's own config: %+v", rec)
 	}
@@ -157,7 +157,7 @@ func TestDeriveTemplate_ReadsTheConsumerNotTheComponent(t *testing.T) {
 // ECS names.
 func TestBuildRecord_ECSConsumerGetsECSHandles(t *testing.T) {
 	p := NewProcessor(ProcessorConfig{ClientConfig: composeDescriptor()})
-	rec := p.buildRecord(context.Background(), "forge-baas--staging", api.ResourceInput{},
+	rec := p.buildRecord(context.Background(), "forge-baas--staging", "", api.ResourceInput{},
 		collectorWith(nil), composeDescriptor(), []byte("fp-key"))
 
 	if rec.Template != "ecs-fargate" || rec.Cloud != CloudAWS {
@@ -183,5 +183,36 @@ func TestBuildRecord_ECSConsumerGetsECSHandles(t *testing.T) {
 	}
 	if metrics == nil || metrics.Dims["ServiceName"] != "forge-baas_staging-staging-svc" {
 		t.Errorf("metric handle = %+v", metrics)
+	}
+}
+
+func TestBuildRecord_GKETypeUnderArbitraryTemplateName(t *testing.T) {
+	cfg := map[string]any{"template": "gke-ambient", "type": "cloud-compose", "parent": "org/infra"}
+	p := NewProcessor(ProcessorConfig{ClientConfig: cfg})
+	rec := p.buildRecord(context.Background(), "app--staging", "gcp-gke-autopilot", api.ResourceInput{},
+		collectorWith(nil), cfg, []byte("k"))
+
+	if rec.Cloud != CloudGCP {
+		t.Fatalf("Cloud = %q, want %q", rec.Cloud, CloudGCP)
+	}
+	if rec.Template != "gke-ambient" || rec.TemplateType != "gcp-gke-autopilot" {
+		t.Errorf("template/type = %q/%q", rec.Template, rec.TemplateType)
+	}
+	if !rec.Inferred || len(rec.Sources) != 2 {
+		t.Fatalf("sources = %+v inferred=%v", rec.Sources, rec.Inferred)
+	}
+	for _, s := range rec.Sources {
+		if s.Ref != GCPResourceK8sContainer || s.Dims["namespace_name"] != "app" {
+			t.Errorf("source = %+v, want a k8s_container handle on namespace app", s)
+		}
+	}
+}
+
+func TestBuildRecord_UnknownTypeFallsBackToName(t *testing.T) {
+	p := NewProcessor(ProcessorConfig{ClientConfig: composeDescriptor()})
+	rec := p.buildRecord(context.Background(), "forge-baas--staging", "some-future-type", api.ResourceInput{},
+		collectorWith(nil), composeDescriptor(), []byte("k"))
+	if rec.Cloud != CloudAWS || len(rec.Sources) == 0 {
+		t.Errorf("cloud=%q sources=%d, want the name-based ecs-fargate answer", rec.Cloud, len(rec.Sources))
 	}
 }
