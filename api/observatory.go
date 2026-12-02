@@ -109,6 +109,10 @@ type ObservatoryConfig struct {
 	// defaults are sensible and cloud-agnostic.
 	Healthcheck *Healthcheck `json:"healthcheck,omitempty" yaml:"healthcheck,omitempty"`
 
+	// DeregisterOnDestroy, when false, keeps a consumer registered after
+	// its stack is destroyed. Default true.
+	DeregisterOnDestroy *bool `json:"deregisterOnDestroy,omitempty" yaml:"deregisterOnDestroy,omitempty"`
+
 	// Readers holds read-only credentials for clouds observatory is NOT
 	// deployed into, keyed by provider name ("yandex", "kubernetes").
 	//

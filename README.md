@@ -156,6 +156,12 @@ Migrating an existing deployment:
 Residual risk, not addressed here: `signingKey` is still one symmetric key shared by
 every consumer, so a consumer that holds it can mint `register`/`deregister` tokens for any other tenant.
 
+When a consumer stack is destroyed, the plugin's PreDestroy deregisters it
+(`DELETE /api/v1/services/{stack}` with a short-lived `deregister` token for that stack
+only). Set `deregisterOnDestroy: false` on the component config to keep the record. A
+failure only warns and never blocks the destroy. Needs an SC core that sends
+`PreDestroyRequest.used_resources`; an older core sends none.
+
 Consumers opt in with one line. It must be **last** in `uses:` — telemetry discovery only
 sees what preceding entries published:
 

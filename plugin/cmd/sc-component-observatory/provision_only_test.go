@@ -22,8 +22,10 @@ func TestSchema_ComponentProvisionOnlyFields(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("provision-only fields = %v, want %v", got, want)
 	}
-	if slices.Contains(got, "signingKey") {
-		t.Error("signingKey is read by ComputeProcess and must never be provision-only")
+	for _, k := range []string{"signingKey", "deregisterOnDestroy"} {
+		if slices.Contains(got, k) {
+			t.Errorf("%s is read by the consumer side and must never be provision-only", k)
+		}
 	}
 }
 
