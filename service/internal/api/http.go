@@ -76,6 +76,12 @@ const SessionCookieName = "sc_observatory_session"
 // Rejects with 401 on: no credential, wrong algorithm, bad signature,
 // expired or not-yet-valid.
 func JWTMiddleware(signingKey []byte) func(http.Handler) http.Handler {
+	return KeyedJWTMiddleware(SigningKeys{Tenant: signingKey})
+}
+
+// KeyedJWTMiddleware is JWTMiddleware with the key chosen per op: see
+// SigningKeys.
+func KeyedJWTMiddleware(keys SigningKeys) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw := tokenFromRequest(r)
@@ -84,12 +90,7 @@ func JWTMiddleware(signingKey []byte) func(http.Handler) http.Handler {
 				return
 			}
 			claims := &Claims{}
-			tok, err := jwt.ParseWithClaims(raw, claims, func(t *jwt.Token) (any, error) {
-				if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-					return nil, jwt.ErrSignatureInvalid
-				}
-				return signingKey, nil
-			}, jwt.WithValidMethods([]string{"HS256"}))
+			tok, err := jwt.ParseWithClaims(raw, claims, keys.keyFunc, jwt.WithValidMethods([]string{"HS256"}))
 			if err != nil || !tok.Valid {
 				writeErr(w, http.StatusUnauthorized, "unauthorized")
 				return

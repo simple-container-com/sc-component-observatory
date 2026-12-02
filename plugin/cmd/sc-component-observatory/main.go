@@ -351,7 +351,7 @@ func schedulerTickRequest(requestID, path string) string {
 	return pApi.DefaultsSentinel + string(b)
 }
 
-var provisionOnlyFields = []string{"operatorPassword", "schedulerToken", "migrationToken"}
+var provisionOnlyFields = []string{"operatorPassword", "schedulerToken", "migrationToken", "operatorSigningKey"}
 
 func (p *observatoryPlugin) Schema(_ context.Context, _ *scpluginv1.SchemaRequest) (*scpluginv1.SchemaResponse, error) {
 	return &scpluginv1.SchemaResponse{
@@ -414,6 +414,9 @@ func (p *observatoryPlugin) Schema(_ context.Context, _ *scpluginv1.SchemaReques
 				// afterwards — absent, the service never mounts the
 				// route.
 				"migrationToken",
+				// Verifies operator/scheduler tokens instead of signingKey,
+				// which every consumer holds. Provision-only.
+				"operatorSigningKey",
 				// Grandfather for the aws-lambda template's
 				// per-Component resource naming (sc-plugin-aws#28): keeps
 				// a Component deployed BEFORE that scoping on its
@@ -442,9 +445,10 @@ func (p *observatoryPlugin) Schema(_ context.Context, _ *scpluginv1.SchemaReques
 		// service resolves the ARN at startup (secret_resolver.go).
 		ComponentSecretEnvMap: map[string]*scpluginv1.StringMap{
 			observatoryApi.ResourceType: {Entries: map[string]string{
-				"signingKey":       "SERVICE_JWT_SECRET",
-				"operatorPassword": "OBSERVATORY_OPERATOR_PASSWORD",
-				"migrationToken":   "ADMIN_MIGRATION_TOKEN",
+				"signingKey":         "SERVICE_JWT_SECRET",
+				"operatorPassword":   "OBSERVATORY_OPERATOR_PASSWORD",
+				"migrationToken":     "ADMIN_MIGRATION_TOKEN",
+				"operatorSigningKey": "SERVICE_OPERATOR_JWT_SECRET",
 			}},
 		},
 

@@ -92,12 +92,18 @@ func TestProcess_RegistersWithoutProvisionOnlyFields(t *testing.T) {
 		t.Errorf("want 2 inferred GKE sources: %v", stripped)
 	}
 
-	full, _ := runProcess(t, map[string]any{
+	full, fullToken := runProcess(t, map[string]any{
 		"signingKey":       key,
 		"operatorPassword": "op-pass",
 		"schedulerToken":   "sched-token",
 		"migrationToken":   "mig-token",
+		// Must not be read: a token signed with it would be refused.
+		"operatorSigningKey": "operator-signing-key",
 	}, "gcp-gke-autopilot")
+	if _, err := jwt.Parse(fullToken, func(*jwt.Token) (any, error) { return []byte(key), nil },
+		jwt.WithValidMethods([]string{"HS256"})); err != nil {
+		t.Errorf("register token not signed with signingKey when operatorSigningKey is present: %v", err)
+	}
 	sb, _ := json.Marshal(stripped)
 	fb, _ := json.Marshal(full)
 	if string(sb) != string(fb) {
