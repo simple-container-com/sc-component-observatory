@@ -59,6 +59,12 @@ type ObservatoryConfig struct {
 	// them). Required.
 	SigningKey string `json:"signingKey" yaml:"signingKey"`
 
+	// OperatorSigningKey is an optional `${secret:...}` reference to a
+	// 32+-byte HS256 key, different from SigningKey. When set, the service
+	// accepts privileged tokens (operator sessions, scheduler) only when signed with it, so a
+	// consumer holding SigningKey cannot mint them. Provision-only.
+	OperatorSigningKey string `json:"operatorSigningKey,omitempty" yaml:"operatorSigningKey,omitempty"`
+
 	// OperatorPassword is a `${secret:...}` reference to the shared
 	// password the SPA's login validates. Required for the operator UI.
 	OperatorPassword string `json:"operatorPassword,omitempty" yaml:"operatorPassword,omitempty"`
@@ -296,6 +302,9 @@ func (c *ObservatoryConfig) Validate() error {
 	}
 	if c.SigningKey == "" {
 		return errors.Errorf("`signingKey` is required for %q — a `${secret:...}` ref to a 32+-byte HS256 key", ResourceType)
+	}
+	if c.OperatorSigningKey != "" && c.OperatorSigningKey == c.SigningKey {
+		return errors.Errorf("`operatorSigningKey` must differ from `signingKey` for %q", ResourceType)
 	}
 	if c.Ingress != nil && c.Ingress.Hostname == "" {
 		return errors.Errorf("`ingress.hostname` is empty for %q — remove the `ingress:` block entirely or give it a hostname", ResourceType)

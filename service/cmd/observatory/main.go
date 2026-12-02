@@ -13,6 +13,8 @@
 //	                                 registration JWTs. May arrive as a
 //	                                 SecretsManager ARN (see secret_resolver.go).
 //	OBSERVATORY_OPERATOR_PASSWORD    shared operator login secret; same ARN caveat.
+//	SERVICE_OPERATOR_JWT_SECRET      optional HS256 key for operator/scheduler
+//	                                 tokens and sessions; same ARN caveat.
 //	ADMIN_MIGRATION_TOKEN            bearer for the one-off
 //	                                 POST /admin/migrate-s3-to-goembedb; same ARN
 //	                                 caveat. Absent ⇒ the route is not mounted,
@@ -133,6 +135,18 @@ func run() error {
 		return fmt.Errorf("resolve ADMIN_MIGRATION_TOKEN: %w", err)
 	}
 
+	operatorJWTSecret, err := resolveAWSSecretARN(ctx, "SERVICE_OPERATOR_JWT_SECRET", os.Getenv("SERVICE_OPERATOR_JWT_SECRET"))
+	if err != nil {
+		return fmt.Errorf("resolve SERVICE_OPERATOR_JWT_SECRET: %w", err)
+	}
+	keys, err := api.NewSigningKeys(jwtSecret, operatorJWTSecret)
+	if err != nil {
+		return err
+	}
+	if keys.Operator == nil {
+		slog.Warn("SERVICE_OPERATOR_JWT_SECRET unset: operator, scheduler and other privileged tokens verify against SERVICE_JWT_SECRET, which every consumer holds; set config.operatorSigningKey")
+	}
+
 	// --- storage -----------------------------------------------------
 	//
 	// Two code paths:
@@ -222,7 +236,7 @@ func run() error {
 	// --- handlers ----------------------------------------------------
 	services := &api.ServicesConfig{Registry: reg}
 	session := &api.SessionConfig{
-		SigningKey:       []byte(jwtSecret),
+		SigningKey:       keys.ForOp(api.OpOperator),
 		OperatorPassword: operatorPassword,
 		// Secure cookies unless explicitly developing over plain HTTP.
 		CookieSecure: envOr("COOKIE_INSECURE", "") == "",
@@ -234,7 +248,7 @@ func run() error {
 		// binary test is the only honest assertion.
 		Version: version,
 	}
-	auth := api.JWTMiddleware([]byte(jwtSecret))
+	auth := api.KeyedJWTMiddleware(keys)
 
 	mux := http.NewServeMux()
 

@@ -103,7 +103,7 @@ because an early failure was read as "SC cannot resolve `${resource:...}` inside
 payload". It can; the sentinel just has to be at position 0 of the payload rather than
 beside the token. See `schedulerTickRequest` in `plugin/cmd/sc-component-observatory/main.go`.
 
-`schedulerToken` is an HS256 JWT signed with `signingKey`, carrying
+`schedulerToken` is an HS256 JWT signed with `signingKey` (with `operatorSigningKey` when that is set; see below), carrying
 `{"op":"scheduler"}`. The tick requires that op, so the credential sitting in the
 EventBridge rule's input — readable by anyone with `events:DescribeRule` in the account —
 can fire a sweep and nothing else: no registry read, no tenant registration, no other
@@ -118,6 +118,43 @@ jwt.encode({"op": "scheduler", "sub": "eventbridge-healthcheck",
 Long-lived on purpose: an EventBridge rule input has no rotation hook, so a short expiry
 stops the sweep and presents as "the dashboard went stale" rather than as an auth error
 anyone would look for. The `op` bound is what limits the damage instead.
+
+### Operator signing key
+
+`signingKey` cannot be kept from consumers: every consumer deploy reads it to mint
+its own tenant tokens. Without a second key, anyone who can deploy a consumer can
+also sign `op: "operator"` and `op: "scheduler"` tokens and gets the operator API. Set `operatorSigningKey` to a different
+32+-byte secret and the service accepts those tokens only when they are signed with it:
+
+```yaml
+    signingKey:         "${secret:observatory-signing-key}"           # tenant tokens only
+    operatorSigningKey: "${secret:observatory-operator-signing-key}"  # `op: "operator"` and `op: "scheduler"` tokens
+```
+
+It is provision-only: core keeps it out of the consumer's view, and the service
+receives it as `SERVICE_OPERATOR_JWT_SECRET`. Operator UI sessions are signed with it
+too. If it is unset, one key verifies everything as before, and the service logs a
+WARN at startup. If it is set but shorter than 32 bytes, or equal to `signingKey`,
+the service refuses to start.
+
+Migrating an existing deployment:
+
+1. Generate a new secret, e.g. `openssl rand -base64 48`, and store it as
+   `observatory-operator-signing-key`.
+2. Re-mint the scheduler token with the new key and replace the value of the
+   `schedulerToken` secret. A token signed with `signingKey` is refused once the key is set:
+
+   ```python
+   jwt.encode({"op": "scheduler", "sub": "scheduler",
+               "iat": now, "nbf": now, "exp": now + 10*365*24*3600},
+              operator_signing_key, algorithm="HS256")
+   ```
+3. Add `operatorSigningKey` to the component config and provision the parent stack.
+   Existing operator sessions end, so log in again. Privileged tokens that anyone
+   minted earlier with `signingKey` stop working at the same moment.
+
+Residual risk, not addressed here: `signingKey` is still one symmetric key shared by
+every consumer, so a consumer that holds it can mint `register`/`deregister` tokens for any other tenant.
 
 Consumers opt in with one line. It must be **last** in `uses:` — telemetry discovery only
 sees what preceding entries published:
