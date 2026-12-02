@@ -265,8 +265,8 @@ MUTATIONS = [
     # as plaintext placeholders in the operator's config either way,
     # and the one that loses just stops controlling anything.
     ("plugin", "two config keys bound to one env var", PLG_MAIN, PLG_CMD_PKG,
-     '"migrationToken":   "ADMIN_MIGRATION_TOKEN",',
-     '"migrationToken":   "SERVICE_JWT_SECRET",',
+     '"migrationToken":     "ADMIN_MIGRATION_TOKEN",',
+     '"migrationToken":     "SERVICE_JWT_SECRET",',
      "TestSecretEnvVarNamesAreSane", 1),
 
     # The one that has actually happened in this fleet, twice. A bound
