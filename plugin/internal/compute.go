@@ -441,9 +441,13 @@ func jitteredBackoff(seconds int) time.Duration {
 // and a `tenant` claim pinned to the consumer stack, so the service can
 // refuse a consumer registering under another's name.
 func mintJWT(signingKey, stackName string, ttl time.Duration) (string, error) {
+	return mintTenantJWT(signingKey, "register", stackName, ttl)
+}
+
+func mintTenantJWT(signingKey, op, stackName string, ttl time.Duration) (string, error) {
 	now := time.Now()
 	claims := jwt.MapClaims{
-		"op":     "register",
+		"op":     op,
 		"tenant": stackName,
 		"iss":    "sc-component-observatory",
 		"sub":    stackName,
