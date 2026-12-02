@@ -258,8 +258,8 @@ github.com/santhosh-tekuri/jsonschema/v5 v5.3.1 h1:lZUw3E0/J3roVtGQ+SCrUrg3ON6Ng
 github.com/santhosh-tekuri/jsonschema/v5 v5.3.1/go.mod h1:uToXkOrWAZ6/Oc07xWQrPOhJotwFIyu2bBVN41fcDUY=
 github.com/sergi/go-diff v1.4.0 h1:n/SP9D5ad1fORl+llWyN+D6qoUETXNZARKjyY2/KVCw=
 github.com/sergi/go-diff v1.4.0/go.mod h1:A0bzQcvG0E7Rwjx0REVgAGH58e96+X0MeOfepqsbeW4=
-github.com/simple-container-com/api v0.0.0-20261119091249-49facf7520b2 h1:1LpieNKKiVTn4hq6SKKJi8fuAaK5ul8LB0LalsZUwRs=
-github.com/simple-container-com/api v0.0.0-20261119091249-49facf7520b2/go.mod h1:BHezYLgfzDwf6PNZJwuQgnqSqIo7SwzhSivEy50CNoU=
+github.com/simple-container-com/api v0.0.0-20261202074637-1a263fc7c1ba h1:AxRDnxIVtFzFY2WmlFKonr77gor184g5eod/a/jjxVg=
+github.com/simple-container-com/api v0.0.0-20261202074637-1a263fc7c1ba/go.mod h1:SKoozcofe7mqY091bxBkM6xBLNcDrccdhFBxG8FncBc=
 github.com/sirupsen/logrus v1.7.0/go.mod h1:yWOB1SBYBC5VeMP7gHvWumXLIWorT60ONWic61uBYv0=
 github.com/sirupsen/logrus v1.9.4 h1:TsZE7l11zFCLZnZ+teH4Umoq5BhEIfIzfRDZ1Uzql2w=
 github.com/sirupsen/logrus v1.9.4/go.mod h1:ftWc9WdOfJ0a92nsE2jF5u5ZwH8Bv2zdeOC42RjbV2g=

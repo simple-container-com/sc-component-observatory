@@ -9,7 +9,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/pkg/errors v0.9.1
 	github.com/pulumi/pulumi/sdk/v3 v3.245.0
-	github.com/simple-container-com/api v0.0.0-20261119091249-49facf7520b2
+	github.com/simple-container-com/api v0.0.0-20261202074637-1a263fc7c1ba
 )
 
 require (

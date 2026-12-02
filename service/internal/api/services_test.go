@@ -417,3 +417,48 @@ func TestDelete_ConsumerMayDeregisterOnlyItself(t *testing.T) {
 		t.Fatalf("list after deregister = %s", rr.Body.String())
 	}
 }
+
+func TestRegister_TemplateTypeDrivesCloudAndSources(t *testing.T) {
+	cfg, store := newCfg()
+	m := mux(cfg)
+	body := map[string]any{
+		"stack": "app--staging", "cloud": "", "version": "v1",
+		"template": "gke-ambient", "template_type": "gcp-gke-autopilot",
+	}
+	rr := do(t, m, "POST", "/api/v1/services/register", jwtFor(t, "register", "app--staging"), body)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	rec, _, _ := store.Get(context.Background(), "app--staging")
+	if rec.TemplateType != "gcp-gke-autopilot" {
+		t.Fatalf("template_type not stored: %+v", rec)
+	}
+	var resp struct {
+		Service struct {
+			Cloud    string `json:"cloud"`
+			Inferred bool   `json:"inferred"`
+			Sources  []struct {
+				Ref  string            `json:"ref"`
+				Dims map[string]string `json:"dims"`
+			} `json:"sources"`
+		} `json:"service"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Service.Cloud != registry.CloudGCP || !resp.Service.Inferred || len(resp.Service.Sources) != 2 {
+		t.Fatalf("service = %+v", resp.Service)
+	}
+	if s := resp.Service.Sources[0]; s.Ref != registry.GCPResourceK8sContainer || s.Dims["namespace_name"] != "app" {
+		t.Errorf("source = %+v", s)
+	}
+
+	delete(body, "template_type")
+	body["version"] = "v2"
+	if rr := do(t, m, "POST", "/api/v1/services/register", jwtFor(t, "register", "app--staging"), body); rr.Code != http.StatusOK {
+		t.Fatalf("re-register: %d", rr.Code)
+	}
+	if rec, _, _ := store.Get(context.Background(), "app--staging"); rec.TemplateType != "gcp-gke-autopilot" {
+		t.Errorf("a registration without template_type erased it: %+v", rec)
+	}
+}

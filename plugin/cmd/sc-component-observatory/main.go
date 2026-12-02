@@ -351,6 +351,8 @@ func schedulerTickRequest(requestID, path string) string {
 	return pApi.DefaultsSentinel + string(b)
 }
 
+var provisionOnlyFields = []string{"operatorPassword", "schedulerToken", "migrationToken"}
+
 func (p *observatoryPlugin) Schema(_ context.Context, _ *scpluginv1.SchemaRequest) (*scpluginv1.SchemaResponse, error) {
 	return &scpluginv1.SchemaResponse{
 		PluginVersion:          "sc-component-observatory-" + version,
@@ -444,6 +446,13 @@ func (p *observatoryPlugin) Schema(_ context.Context, _ *scpluginv1.SchemaReques
 				"operatorPassword": "OBSERVATORY_OPERATOR_PASSWORD",
 				"migrationToken":   "ADMIN_MIGRATION_TOKEN",
 			}},
+		},
+
+		// Read only by PreProvision and the dispatched service, never by
+		// ComputeProcess: core strips them from a consumer's view, so a
+		// consumer's secret scope need not hold them.
+		ComponentProvisionOnlyFields: map[string]*scpluginv1.StringList{
+			observatoryApi.ResourceType: {Values: provisionOnlyFields},
 		},
 	}, nil
 }
@@ -635,15 +644,7 @@ func (p *observatoryPlugin) ComputeProcess(stdctx context.Context, req *scplugin
 		clientCfg = nil
 	}
 
-	processor := observatory.NewProcessor(observatory.ProcessorConfig{
-		Progress:     p.progress,
-		ClientConfig: clientCfg,
-		// Deploy identity off the bus header (api#640): the version the
-		// CI action computed, the full commit SHA, and the repository.
-		// Zero value against an older core, which is the pre-#640
-		// behaviour — version then comes from the health probe.
-		DeployIdentity: runtime.DeployIdentityFromHeader(req.GetHeader()),
-	})
+	processor := observatory.NewProcessor(p.processorConfig(req, clientCfg))
 
 	// WithIncomingEnvVars seeds the collector from the shared compute
 	// context, so this processor sees env emitted by PRECEDING `uses:`
@@ -658,6 +659,19 @@ func (p *observatoryPlugin) ComputeProcess(stdctx context.Context, req *scplugin
 		runtime.WithIncomingEnvVars(req),
 	)
 	return resp, err
+}
+
+func (p *observatoryPlugin) processorConfig(req *scpluginv1.ComputeProcessRequest, clientCfg map[string]any) observatory.ProcessorConfig {
+	return observatory.ProcessorConfig{
+		Progress:     p.progress,
+		ClientConfig: clientCfg,
+		// Deploy identity off the bus header (api#640): the version the
+		// CI action computed, the full commit SHA, and the repository.
+		// Zero value against an older core, which is the pre-#640
+		// behaviour — version then comes from the health probe.
+		DeployIdentity: runtime.DeployIdentityFromHeader(req.GetHeader()),
+		TemplateType:   strings.TrimSpace(req.GetTemplateType()),
+	}
 }
 
 // PreDestroy fires for the component's own resource and, because SC core

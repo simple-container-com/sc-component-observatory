@@ -69,6 +69,10 @@ type ProcessorConfig struct {
 	// behaviour: version falls back to the health probe and commit to
 	// whatever the CalVer string's trailing segment yields.
 	DeployIdentity runtime.DeployIdentity
+
+	// TemplateType is ComputeProcessRequest.template_type: the server.yaml
+	// type of the consumer's template. Empty against an older SC core.
+	TemplateType string
 }
 
 // Processor is the ComputeProcessor for a `uses: [my-observatory]`
@@ -86,17 +90,20 @@ func NewProcessor(cfg ProcessorConfig) *Processor {
 // registerRequest; the two modules are independent so the shape is
 // declared on both sides.
 type ServiceRecord struct {
-	Stack       string            `json:"stack"`
-	Cloud       string            `json:"cloud"`
-	Template    string            `json:"template"`
-	Version     string            `json:"version"`
-	Commit      string            `json:"commit,omitempty"`
-	Repository  string            `json:"repository,omitempty"`
-	EndpointURL string            `json:"endpoint_url,omitempty"`
-	Inferred    bool              `json:"inferred,omitempty"`
-	Sources     []TelemetrySource `json:"sources,omitempty"`
-	Regions     []string          `json:"regions,omitempty"`
-	HealthPath  string            `json:"health_path,omitempty"`
+	Stack    string `json:"stack"`
+	Cloud    string `json:"cloud"`
+	Template string `json:"template"`
+	// TemplateType is the server.yaml `type:` of Template. Template is an
+	// operator-chosen name; only the type says what was deployed.
+	TemplateType string            `json:"template_type,omitempty"`
+	Version      string            `json:"version"`
+	Commit       string            `json:"commit,omitempty"`
+	Repository   string            `json:"repository,omitempty"`
+	EndpointURL  string            `json:"endpoint_url,omitempty"`
+	Inferred     bool              `json:"inferred,omitempty"`
+	Sources      []TelemetrySource `json:"sources,omitempty"`
+	Regions      []string          `json:"regions,omitempty"`
+	HealthPath   string            `json:"health_path,omitempty"`
 
 	// ClientConfig is the consumer's own client descriptor, SANITIZED.
 	// Carried so the dashboard can show what was actually deployed —
@@ -136,7 +143,7 @@ func (p *Processor) Process(ctx *sdk.Context, _ api.Stack, input api.ResourceInp
 	// one secret both sides of this component already share, and it
 	// never leaves the operator's SC registry for the bucket the
 	// fingerprints land in. See redact.
-	rec := p.buildRecord(ctx.Context(), stackName, input, collector, p.cfg.ClientConfig, []byte(signingKey))
+	rec := p.buildRecord(ctx.Context(), stackName, p.cfg.TemplateType, input, collector, p.cfg.ClientConfig, []byte(signingKey))
 
 	token, err := mintJWT(signingKey, stackName, jwtLifetime)
 	if err != nil {
@@ -161,8 +168,8 @@ func (p *Processor) Process(ctx *sdk.Context, _ api.Stack, input api.ResourceInp
 		}
 	} else if p.cfg.Progress != nil {
 		p.cfg.Progress.Info("compute-process", fmt.Sprintf(
-			"registered %q at %s (cloud=%s template=%s version=%s sources=%d inferred=%v)",
-			stackName, serviceURL, rec.Cloud, rec.Template, rec.Version, len(rec.Sources), rec.Inferred,
+			"registered %q at %s (cloud=%s template=%s type=%s version=%s sources=%d inferred=%v)",
+			stackName, serviceURL, rec.Cloud, rec.Template, rec.TemplateType, rec.Version, len(rec.Sources), rec.Inferred,
 		))
 	}
 
@@ -180,20 +187,23 @@ func (p *Processor) Process(ctx *sdk.Context, _ api.Stack, input api.ResourceInp
 // is NOT auto-injected (the deploy action exports GITHUB_SHA and
 // services opt into passing it as a build arg), so it is best-effort
 // and the service falls back to the short SHA inside the CalVer string.
-func (p *Processor) buildRecord(ctx context.Context, stackName string, input api.ResourceInput, collector pApi.ComputeContextCollector, clientCfg map[string]any, fpKey []byte) ServiceRecord {
+func (p *Processor) buildRecord(ctx context.Context, stackName, templateType string, input api.ResourceInput, collector pApi.ComputeContextCollector, clientCfg map[string]any, fpKey []byte) ServiceRecord {
 	template := p.deriveTemplate(clientCfg)
 	region := p.deriveRegion(input)
 
+	kind := TemplateKind(templateType, template)
+
 	rec := ServiceRecord{
-		Stack:    stackName,
-		Template: template,
-		Version:  p.deriveVersion(input, collector),
-		Commit:   p.deriveCommit(collector),
+		Stack:        stackName,
+		Template:     template,
+		TemplateType: templateType,
+		Version:      p.deriveVersion(input, collector),
+		Commit:       p.deriveCommit(collector),
 	}
 	// Repository is only knowable from the bus — it appears in no
 	// resource config and in no env a sibling contributes.
 	rec.Repository = p.cfg.DeployIdentity.Repository
-	if cloud, ok := CloudForTemplate(template); ok {
+	if cloud, ok := CloudForTemplate(kind); ok {
 		rec.Cloud = cloud
 	}
 
@@ -235,7 +245,7 @@ func (p *Processor) buildRecord(ctx context.Context, stackName string, input api
 	if published := publishedSources(collector); len(published) > 0 {
 		rec.Sources = published
 		rec.Inferred = false
-	} else if inferred := InferSources(stackName, template, region); len(inferred) > 0 {
+	} else if inferred := InferSources(stackName, kind, region); len(inferred) > 0 {
 		rec.Sources = inferred
 		rec.Inferred = true
 	}

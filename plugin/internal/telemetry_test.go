@@ -197,3 +197,20 @@ func TestGKESourcesMatchTheNamespace(t *testing.T) {
 		}
 	}
 }
+
+func TestTemplateKind_TypeWinsOverName(t *testing.T) {
+	for _, tc := range []struct{ typ, name, want string }{
+		{"gcp-gke-autopilot", "gke-ambient", "gcp-gke-autopilot"},
+		{"cloudrun", "anything", "cloudrun"},
+		{"ecs-fargate", "stack-per-app-aws", "ecs-fargate"},
+		{"", "gke-autopilot", "gke-autopilot"},
+		{"unknown-type", "lambda", "lambda"},
+	} {
+		if got := TemplateKind(tc.typ, tc.name); got != tc.want {
+			t.Errorf("TemplateKind(%q,%q) = %q, want %q", tc.typ, tc.name, got, tc.want)
+		}
+	}
+	if got := InferSources("app--staging", TemplateKind("gcp-gke-autopilot", "gke-ambient"), ""); len(got) != 2 || got[0].Ref != GCPResourceK8sContainer {
+		t.Errorf("sources = %+v", got)
+	}
+}

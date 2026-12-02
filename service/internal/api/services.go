@@ -46,14 +46,15 @@ func (c *ServicesConfig) now() time.Time {
 // and anything the UI needs computed is computed here rather than in
 // the browser.
 type serviceJSON struct {
-	Stack       string `json:"stack"`
-	Service     string `json:"service"`
-	Env         string `json:"env"`
-	Cloud       string `json:"cloud"`
-	Template    string `json:"template"`
-	Version     string `json:"version"`
-	Commit      string `json:"commit"`
-	ShortCommit string `json:"short_commit"`
+	Stack        string `json:"stack"`
+	Service      string `json:"service"`
+	Env          string `json:"env"`
+	Cloud        string `json:"cloud"`
+	Template     string `json:"template"`
+	TemplateType string `json:"template_type,omitempty"`
+	Version      string `json:"version"`
+	Commit       string `json:"commit"`
+	ShortCommit  string `json:"short_commit"`
 	// Repository is `<owner>/<repo>` when the bus carried it, so the UI
 	// can link back to source. Empty is normal against an older SC core.
 	Repository string `json:"repository,omitempty"`
@@ -131,19 +132,20 @@ func toServiceJSON(r registry.ServiceRecord, now time.Time) serviceJSON {
 	// would have two different answers on the same page.
 	r = registry.WithDerivedSources(r)
 	out := serviceJSON{
-		Stack:       r.Stack,
-		Service:     r.Service,
-		Env:         r.Env,
-		Cloud:       r.Cloud,
-		Template:    r.Template,
-		Version:     r.Version,
-		Commit:      r.Commit,
-		ShortCommit: r.ShortCommit(),
-		Repository:  r.Repository,
-		EndpointURL: r.EndpointURL,
-		Sources:     make([]sourceJSON, 0, len(r.Sources)),
-		Inferred:    r.Inferred,
-		Stale:       r.IsStale(now),
+		Stack:        r.Stack,
+		Service:      r.Service,
+		Env:          r.Env,
+		Cloud:        r.Cloud,
+		Template:     r.Template,
+		TemplateType: r.TemplateType,
+		Version:      r.Version,
+		Commit:       r.Commit,
+		ShortCommit:  r.ShortCommit(),
+		Repository:   r.Repository,
+		EndpointURL:  r.EndpointURL,
+		Sources:      make([]sourceJSON, 0, len(r.Sources)),
+		Inferred:     r.Inferred,
+		Stale:        r.IsStale(now),
 	}
 	if !r.DeployedAt.IsZero() {
 		out.DeployedAt = r.DeployedAt.UTC().Format(time.RFC3339)
@@ -342,16 +344,17 @@ func mayDeregister(claims *Claims, stack string) bool {
 
 // registerRequest is the plugin's push-register body.
 type registerRequest struct {
-	Stack       string   `json:"stack"`
-	Cloud       string   `json:"cloud"`
-	Template    string   `json:"template"`
-	Version     string   `json:"version"`
-	Commit      string   `json:"commit"`
-	Repository  string   `json:"repository"`
-	EndpointURL string   `json:"endpoint_url"`
-	Inferred    bool     `json:"inferred"`
-	Regions     []string `json:"regions"`
-	HealthPath  string   `json:"health_path"`
+	Stack        string   `json:"stack"`
+	Cloud        string   `json:"cloud"`
+	Template     string   `json:"template"`
+	TemplateType string   `json:"template_type"`
+	Version      string   `json:"version"`
+	Commit       string   `json:"commit"`
+	Repository   string   `json:"repository"`
+	EndpointURL  string   `json:"endpoint_url"`
+	Inferred     bool     `json:"inferred"`
+	Regions      []string `json:"regions"`
+	HealthPath   string   `json:"health_path"`
 
 	// ClientConfig is the consumer's full resolved client config, minus
 	// secrets. Stored verbatim so a detail view can show what was
@@ -403,6 +406,7 @@ func (c *ServicesConfig) Register(w http.ResponseWriter, r *http.Request) {
 		Stack:        body.Stack,
 		Cloud:        body.Cloud,
 		Template:     body.Template,
+		TemplateType: strings.TrimSpace(body.TemplateType),
 		Version:      body.Version,
 		Commit:       body.Commit,
 		Repository:   body.Repository,
@@ -429,7 +433,7 @@ func (c *ServicesConfig) Register(w http.ResponseWriter, r *http.Request) {
 	slog.Info(
 		"service registered",
 		"stack", saved.Stack, "version", saved.Version,
-		"cloud", saved.Cloud, "template", saved.Template,
+		"cloud", saved.Cloud, "template", saved.Template, "template_type", saved.TemplateType,
 		"sources", len(saved.Sources), "inferred", saved.Inferred,
 	)
 	writeJSON(w, http.StatusOK, map[string]any{
