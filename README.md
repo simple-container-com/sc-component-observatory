@@ -175,40 +175,53 @@ sees what preceding entries published:
         - my-observatory
 ```
 
-### Per-tenant signing keys
+### Per-project signing keys
 
-Tenant tokens (`register`, `deregister`) are verified with a key derived for that tenant, not with
-`signingKey` itself:
+Tenant tokens (`register`, `deregister`) carry two claims, `tenant` (the consumer stack name) and `project`
+(the consumer's SC project, from the plugin request header's `project_name`), and are
+verified with a key derived for that project, not with `signingKey` itself:
 
 ```
-tenantKey = hex(HMAC-SHA256(signingKey, "sc-tenant-key/v1:" + tenant))
+projectKey = hex(HMAC-SHA256(signingKey, "sc-project-key/v1:" + project))
 ```
 
-`tenant` is the token's `tenant` claim: the consumer stack name the plugin mints the token
-for. The service reads that claim before verification only to pick the key, so a consumer
-holding its own derived key cannot mint tokens for another tenant. A tenant token without
-a `tenant` claim gets 401. Operator and scheduler tokens are unchanged, and nothing else that uses `signingKey` on the service side changes.
+The key is per project, not per stack, because an SC secrets scope serves a whole project
+(for example both `app` and `app-worker`) and resolves secrets by name only, so one scope
+cannot hold a different value per stack. The service reads the `project` claim before
+verification only to pick the key. A tenant token without a `tenant` or `project` claim gets
+401. Operator and scheduler tokens are unchanged, and nothing else that uses `signingKey` on the service side changes.
 
-The plugin needs no change: it signs with whatever `signingKey` resolves to in the
-consumer's secrets scope. So the parent operator keeps the master `signingKey` in the
-parent's scope only and seals each consumer's derived key into that consumer's scope under
-the same secret name (`observatory-signing-key`). Derive it with:
+The parent operator keeps the master `signingKey` in the parent's scope only and seals one
+derived key per consumer project into that project's scope, under the same secret name as
+the component's `signingKey` (`observatory-signing-key`). The plugin signs with whatever that name
+resolves to, so it needs no configuration. Derive the value with:
 
 ```sh
-printf %s "$MASTER_SIGNING_KEY" | hack/derive-tenant-key <tenant>
+printf %s "$MASTER_SIGNING_KEY" | hack/derive-project-key <project>
 ```
 
 It prints the 64-character hex value with no trailing newline, which is the secret value
-as is. Go tooling can call `DeriveTenantKey` / `TenantSigningKey` from the `api` module.
+as is. Go tooling can call `DeriveProjectKey` / `ProjectSigningKey` from the `api` module.
+
+**Tenant-to-project binding.** A project key lets its holder sign for any stack name, so
+the service also binds each tenant to one project. The first tenant op verified with a
+project key that creates or updates the tenant's record (register, or a consumer deregister of a record that has none) stores that project on
+the record. From then on a token for that tenant from any other project, even one that
+verifies, gets 403 `tenant bound to another project` and the service logs a WARN with
+`tenant`, `bound_project` and `token_project`. A soft-deleted tenant keeps its binding,
+so only the same project can revive it. To move a tenant to another project, unbind it with the operator `DELETE /api/v1/services/{stack}` (hard delete): the binding goes with the record, its deploy and health history included, and the next project-key registration binds it again.
 
 Transition: `acceptLegacyTenantKey` (provision-only, default `true` in this release, to
-be removed) also accepts tenant tokens signed with the master `signingKey`, and the
-service logs a WARN with `"tenant":"<name>"` for each one. That name is the exact argument
-for `hack/derive-tenant-key`.
+be removed) also accepts tenant tokens signed with the master `signingKey`, with or without
+a `project` claim, and the service logs a WARN with `"tenant":"<name>"` (and `"project"`
+when the token has one) for each. Legacy tokens never create a binding and are not held to
+one: their `project` claim is not authenticated. A plugin running against an SC core that
+sends no `project_name` mints no `project` claim, so its tokens pass only as legacy.
 
 1. Deploy this release. Consumers keep working; master-signed tenant tokens log a WARN.
-2. For each consumer: derive its key, seal it into the consumer's scope under the same
-   secret name, redeploy the consumer. Its WARNs stop.
+2. For each consumer project: derive its key, seal it into the project's scope under the
+   same secret name, redeploy the project's stacks. Their WARNs stop, and each tenant binds
+   to its project on its first tenant op.
 3. When no WARNs remain, set `acceptLegacyTenantKey: false` and provision the parent
    stack. Master-signed tenant tokens now get 401.
 

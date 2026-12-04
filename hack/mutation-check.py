@@ -304,33 +304,45 @@ MUTATIONS = [
      "TestBinaryExitsTwoOnOperatorPasswordArnResolveFailure", 1),
 
     # ------------------------------------------------------------- tenantkey
-    # Per-tenant signing keys: a tenant op verifies against
-    # HMAC-SHA256(master, "sc-tenant-key/v1:" + tenant), never the master
-    # unless acceptLegacyTenantKey is on. The golden vector pins api/ and
-    # service/ to the same derivation.
-    ("tenantkey", 'api derivation label changed', 'api/tenant_key.go', '.',
-     'const TenantKeyLabel = "sc-tenant-key/v1:"',
-     'const TenantKeyLabel = "sc-tenant-key/v2:"',
-     '^(TestTenantSigningKey_GoldenVector)$', 1),
+    # Per-project signing keys: a tenant op carries tenant and project claims
+    # and verifies against HMAC-SHA256(master, "sc-project-key/v1:" + project),
+    # never the master unless acceptLegacyTenantKey is on. The golden vector
+    # pins api/ and service/ to the same derivation. A tenant is bound to the
+    # project of its first project-key op; another project's valid token is a
+    # 403, and legacy tokens never bind.
+    ("tenantkey", 'api derivation label changed', 'api/project_key.go', '.',
+     'const ProjectKeyLabel = "sc-project-key/v1:"',
+     'const ProjectKeyLabel = "sc-project-key/v2:"',
+     '^(TestProjectSigningKey_GoldenVector)$', 1),
 
-    ("tenantkey", 'service derivation ignores the tenant', 'service/internal/api/tenant_key.go', './internal/api/',
-     'm.Write([]byte(tenantKeyLabel + tenant))',
-     'm.Write([]byte(tenantKeyLabel))',
-     '^(TestTenantSigningKey_GoldenVector|TestTenantToken_OtherTenantsKeyRejected)$', 1),
+    ("tenantkey", 'service derivation ignores the project', 'service/internal/api/project_key.go', './internal/api/',
+     'm.Write([]byte(projectKeyLabel + project))',
+     'm.Write([]byte(projectKeyLabel))',
+     '^(TestProjectSigningKey_GoldenVector|TestTenantToken_OtherProjectsKeyRejected)$', 1),
 
-    ("tenantkey", 'service derivation label changed', 'service/internal/api/tenant_key.go', './cmd/observatory/',
-     'const tenantKeyLabel = "sc-tenant-key/v1:"',
-     'const tenantKeyLabel = "sc-tenant-key/v2:"',
-     '^(TestTenantKey_Wire)$', 1),
+    ("tenantkey", 'service derivation label changed', 'service/internal/api/project_key.go', './cmd/observatory/',
+     'const projectKeyLabel = "sc-project-key/v1:"',
+     'const projectKeyLabel = "sc-project-key/v2:"',
+     '^(TestProjectKey_Wire)$', 1),
 
     ("tenantkey", 'tenant op verified with the master key', 'service/internal/api/signing_keys.go', './internal/api/',
-     'return tenantSigningKey(k.Tenant, c.Tenant), nil',
+     'return projectSigningKey(k.Tenant, c.Project), nil',
      'return k.Tenant, nil',
-     '^(TestTenantToken_DerivedKeyAccepted|TestTenantToken_MasterSignedOnlyWithLegacyFlag)$', 1),
+     '^(TestTenantToken_ProjectKeyAccepted|TestTenantToken_MasterSignedOnlyWithLegacyFlag)$', 1),
+
+    ("tenantkey", 'tenant op key derived from the tenant claim', 'service/internal/api/signing_keys.go', './internal/api/',
+     'return projectSigningKey(k.Tenant, c.Project), nil',
+     'return projectSigningKey(k.Tenant, c.Tenant), nil',
+     '^(TestTenantToken_ProjectKeyAccepted)$', 1),
 
     ("tenantkey", 'legacy fallback ignores the flag', 'service/internal/api/signing_keys.go', './internal/api/',
-     'if !k.AcceptLegacyTenant || !errors.Is',
-     'if !errors.Is',
+     'if !k.AcceptLegacyTenant || !tenantOps[claims.Op] ||',
+     'if !tenantOps[claims.Op] ||',
+     '^(TestTenantToken_MasterSignedOnlyWithLegacyFlag)$', 1),
+
+    ("tenantkey", 'legacy fallback refuses project-less tokens', 'service/internal/api/signing_keys.go', './internal/api/',
+     'errors.Is(err, jwt.ErrTokenSignatureInvalid) || errors.Is(err, errNoProject)',
+     'errors.Is(err, jwt.ErrTokenSignatureInvalid)',
      '^(TestTenantToken_MasterSignedOnlyWithLegacyFlag)$', 1),
 
     ("tenantkey", 'missing tenant claim not rejected', 'service/internal/api/signing_keys.go', './internal/api/',
@@ -338,10 +350,75 @@ MUTATIONS = [
      'if false {',
      '^(TestTenantToken_MissingTenantRejected)$', 1),
 
+    ("tenantkey", 'missing project claim not rejected', 'service/internal/api/signing_keys.go', './internal/api/',
+     'if c.Project == "" {',
+     'if false {',
+     '^(TestTenantToken_MissingProjectRejected)$', 1),
+
     ("tenantkey", 'main ignores SERVICE_ACCEPT_LEGACY_TENANT_KEY', 'service/cmd/observatory/main.go', './cmd/observatory/',
      'api.ParseAcceptLegacyTenantKey(os.Getenv("SERVICE_ACCEPT_LEGACY_TENANT_KEY"))',
      'api.ParseAcceptLegacyTenantKey("")',
-     '^(TestTenantKey_Wire)$', 1),
+     '^(TestProjectKey_Wire)$', 1),
+
+    ("tenantkey", 'binding not enforced', 'service/internal/api/tenant_binding.go', './internal/api/',
+     'if c.legacy || bound == "" || bound == c.Project {',
+     'if true {',
+     '^(TestBinding_OtherProjectRejected|TestBinding_SoftDeleteKeepsBinding)$', 1),
+
+    ("tenantkey", 'legacy token held to the binding', 'service/internal/api/tenant_binding.go', './internal/api/',
+     'if c.legacy || bound == "" || bound == c.Project {',
+     'if bound == "" || bound == c.Project {',
+     '^(TestBinding_LegacyDoesNotBind)$', 1),
+
+    ("tenantkey", 'legacy token binds', 'service/internal/api/tenant_binding.go', './internal/api/',
+     '\tif c.legacy {\n\t\treturn ""',
+     '\tif false {\n\t\treturn ""',
+     '^(TestBinding_LegacyDoesNotBind)$', 1),
+
+    ("tenantkey", 'register does not bind', SERVICES, API_PKG,
+     'Project:      claims.bindProject(),',
+     'Project:      "",',
+     '^(TestBinding_FirstRegisterBinds)$', 1),
+
+    ("tenantkey", 'register skips the binding check', SERVICES, API_PKG,
+     '\tif !tenantProjectAllowed(w, claims, existing.Project) {\n\t\treturn\n\t}\n',
+     '\t_ = existing\n',
+     '^(TestBinding_OtherProjectRejected)$', 1),
+
+    ("tenantkey", 'deregister skips the binding check', SERVICES, API_PKG,
+     '\t\tif !tenantProjectAllowed(w, claims, existing.Project) {\n\t\t\treturn\n\t\t}\n',
+     '\t\t_ = existing\n',
+     '^(TestBinding_OtherProjectRejected)$', 1),
+
+    ("tenantkey", 're-register drops the binding', 'service/internal/registry/registry.go', 'service:./internal/api/',
+     'rec.Project = existing.Project',
+     '_ = existing.Project',
+     '^(TestBinding_LegacyDoesNotBind)$', 1),
+
+    ("tenantkey", 'deregister does not bind', 'service/internal/registry/registry.go', 'service:./internal/api/',
+     'bind := rec.Project == "" && project != ""',
+     'bind := false',
+     '^(TestBinding_FirstDeregisterBinds)$', 1),
+
+    ("tenantkey", 'register token drops the project claim', 'plugin/internal/compute.go', PLUGIN_PKG,
+     'claims["project"] = project',
+     '_ = project',
+     '^(TestProcess_RegisterTokenCarriesProject|TestPreDestroy_DeregistersConsumerWithTokenForThatStackOnly)$', 1),
+
+    ("tenantkey", 'empty project claim minted', 'plugin/internal/compute.go', PLUGIN_PKG,
+     'if project != "" {\n\t\tclaims["project"]',
+     'if true {\n\t\tclaims["project"]',
+     '^(TestProcess_RegisterTokenCarriesProject|TestPreDestroy_NoProjectNameOmitsProjectClaim)$', 1),
+
+    ("tenantkey", 'compute ignores the header project', PLG_MAIN, PLG_CMD_PKG,
+     'Project:        req.GetHeader().GetProjectName(),',
+     'Project:        "",',
+     '^(TestProcessorConfig_ProjectFromHeader)$', 1),
+
+    ("tenantkey", 'deregister ignores the header project', 'plugin/internal/deregister.go', PLUGIN_PKG,
+     'deregisterOne(ctx, stack, req.GetHeader().GetProjectName(), u, raw)',
+     'deregisterOne(ctx, stack, "", u, raw)',
+     '^(TestPreDestroy_DeregistersConsumerWithTokenForThatStackOnly)$', 1),
 ]
 
 TEST_FILE_PREFIXES = (
@@ -350,6 +427,8 @@ TEST_FILE_PREFIXES = (
     "metrics_test.go:", "logs_test.go:", "migration_test.go:",
     "config_test.go:", "tenant_env_test.go:", "app_auth_header_test.go:",
     "schema_test.go:", "version_wire_test.go:",
+    "project_key_test.go:", "tenant_binding_test.go:", "project_key_wire_test.go:",
+    "deregister_test.go:", "provision_only_test.go:",
 )
 COMPILE_MARKERS = ("build failed", "undefined:", "declared and not used", "cannot use")
 

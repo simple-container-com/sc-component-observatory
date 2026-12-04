@@ -325,7 +325,15 @@ func (c *ServicesConfig) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if claims.Op != OpOperator {
-		rec, found, err := registry.SoftDelete(r.Context(), c.Registry, stack, c.now())
+		existing, _, err := c.Registry.Get(r.Context(), stack)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "lookup failed")
+			return
+		}
+		if !tenantProjectAllowed(w, claims, existing.Project) {
+			return
+		}
+		rec, found, err := registry.SoftDelete(r.Context(), c.Registry, stack, claims.bindProject(), c.now())
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "deregister failed")
 			return
@@ -427,6 +435,14 @@ func (c *ServicesConfig) Register(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "JWT tenant does not match body stack")
 		return
 	}
+	existing, _, err := c.Registry.Get(r.Context(), body.Stack)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "lookup failed")
+		return
+	}
+	if !tenantProjectAllowed(w, claims, existing.Project) {
+		return
+	}
 
 	rec := registry.ServiceRecord{
 		Stack:        body.Stack,
@@ -442,6 +458,7 @@ func (c *ServicesConfig) Register(w http.ResponseWriter, r *http.Request) {
 		HealthPath:   body.HealthPath,
 		ClientConfig: body.ClientConfig,
 		DeployedAt:   c.now(),
+		Project:      claims.bindProject(),
 	}
 	for _, s := range body.Sources {
 		rec.Sources = append(rec.Sources, registry.TelemetrySource{

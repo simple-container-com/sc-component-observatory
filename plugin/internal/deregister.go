@@ -62,7 +62,7 @@ func DeregisterUsed(ctx context.Context, publisher *scPlugin.Publisher, req *scp
 			publisher.Info("pre-destroy", fmt.Sprintf("%s is false on %q: %q stays registered", DeregisterOnDestroyKey, name, stack))
 			continue
 		}
-		status, err := deregisterOne(ctx, stack, u, raw)
+		status, err := deregisterOne(ctx, stack, req.GetHeader().GetProjectName(), u, raw)
 		switch {
 		case err != nil:
 			publisher.Warn("pre-destroy", fmt.Sprintf("deregister %q from %q failed, destroy continues: %v", stack, name, err))
@@ -110,7 +110,7 @@ func deregisterServiceURL(u *scpluginv1.PreDestroyUsedResource, raw map[string]a
 	return "", errors.Errorf("no ingress.hostname and no %s parent output", ServiceURLExport(u.GetResourceName()))
 }
 
-func deregisterOne(ctx context.Context, stack string, u *scpluginv1.PreDestroyUsedResource, raw map[string]any) (int, error) {
+func deregisterOne(ctx context.Context, stack, project string, u *scpluginv1.PreDestroyUsedResource, raw map[string]any) (int, error) {
 	if stack == "" {
 		return 0, errors.New("no consumer stack name on the request")
 	}
@@ -122,7 +122,7 @@ func deregisterOne(ctx context.Context, stack string, u *scpluginv1.PreDestroyUs
 	if err != nil {
 		return 0, err
 	}
-	token, err := mintTenantJWT(signingKey, "deregister", stack, deregisterJWTTTL)
+	token, err := mintTenantJWT(signingKey, "deregister", stack, project, deregisterJWTTTL)
 	if err != nil {
 		return 0, errors.Wrap(err, "mint the deregistration JWT")
 	}

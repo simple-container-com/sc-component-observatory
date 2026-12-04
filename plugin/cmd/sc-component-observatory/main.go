@@ -697,6 +697,7 @@ func (p *observatoryPlugin) processorConfig(req *scpluginv1.ComputeProcessReques
 		// behaviour — version then comes from the health probe.
 		DeployIdentity: runtime.DeployIdentityFromHeader(req.GetHeader()),
 		TemplateType:   strings.TrimSpace(req.GetTemplateType()),
+		Project:        req.GetHeader().GetProjectName(),
 	}
 }
 
