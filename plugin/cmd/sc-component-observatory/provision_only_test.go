@@ -18,7 +18,7 @@ func TestSchema_ComponentProvisionOnlyFields(t *testing.T) {
 		t.Fatalf("component_provision_only_fields = %v, want one entry for %q", m, observatoryApi.ResourceType)
 	}
 	got := slices.Sorted(slices.Values(m[observatoryApi.ResourceType].GetValues()))
-	want := []string{"migrationToken", "operatorPassword", "operatorSigningKey", "schedulerToken"}
+	want := []string{"acceptLegacyTenantKey", "migrationToken", "operatorPassword", "operatorSigningKey", "schedulerToken"}
 	if !slices.Equal(got, want) {
 		t.Errorf("provision-only fields = %v, want %v", got, want)
 	}

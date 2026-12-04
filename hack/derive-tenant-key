@@ -1,0 +1,6 @@
+#!/bin/sh
+# Prints one tenant's signingKey secret value, derived from the master
+# signingKey on stdin. Usage: hack/derive-tenant-key <tenant> < master-key
+set -eu
+cd "$(dirname "$0")/../api"
+exec go run ./cmd/derive-tenant-key "$@"
