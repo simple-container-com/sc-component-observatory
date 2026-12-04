@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { ChevronRight, RefreshCw } from "lucide-react";
 import { api, describeError } from "@/api/client";
 import type { Service } from "@/api/types";
-import { Empty, ErrorBox, HealthBadge, Pill, Spinner, exact, relTime } from "@/components/bits";
+import { DeregisteredBadge, Empty, ErrorBox, HealthBadge, Pill, Spinner, exact, relTime } from "@/components/bits";
 
 /**
  * versionTitle spells out which version is being shown and where it
@@ -40,7 +40,9 @@ export function ServicesPage() {
   if (q.isLoading) return <Spinner label="Loading services…" />;
   if (q.error) return <ErrorBox message={describeError(q.error)} onRetry={() => void q.refetch()} />;
 
-  const services = q.data?.services ?? [];
+  const services = [...(q.data?.services ?? [])].sort(
+    (a, b) => Number(a.soft_deleted ?? false) - Number(b.soft_deleted ?? false),
+  );
   if (!services.length) {
     return (
       <Empty title="No services registered yet">
@@ -74,7 +76,7 @@ export function ServicesPage() {
         </div>
         <ul className="divide-y divide-line">
           {services.map((s) => (
-            <li key={s.stack}>
+            <li key={s.stack} className={s.soft_deleted ? "bg-bg/40 text-muted" : undefined}>
               <Link
                 to={`/services/${encodeURIComponent(s.stack)}`}
                 className="grid grid-cols-1 items-center gap-2 px-4 py-3 hover:bg-bg/60 md:grid-cols-[minmax(0,1fr)_90px_110px_130px_100px_20px] md:gap-3"
@@ -83,22 +85,25 @@ export function ServicesPage() {
                   <div className="flex items-center gap-2">
                     <span className="truncate font-medium">{s.service || s.stack}</span>
                     {s.env && <Pill>{s.env}</Pill>}
-                    {s.stale && <Pill tone="warn" title="No deploy registered recently — this service may be gone">stale</Pill>}
+                    {!s.soft_deleted && s.stale && <Pill tone="warn" title="No deploy registered recently. This service may be gone.">stale</Pill>}
                   </div>
+                  {s.soft_deleted && <div className="mt-1"><DeregisteredBadge at={s.deregistered_at} /></div>}
                   {s.endpoint_url && <p className="truncate text-xs text-faint">{s.endpoint_url}</p>}
                 </div>
 
-                <HealthBadge status={s.health} title={s.health_at ? `Last probe ${exact(s.health_at)}` : "Never probed"} />
+                {!s.soft_deleted && (
+                  <HealthBadge status={s.health} title={s.health_at ? `Last probe ${exact(s.health_at)}` : "Never probed"} />
+                )}
 
-                <span className="truncate font-mono text-xs" title={versionTitle(s)}>
+                <span className="truncate font-mono text-xs md:col-start-3" title={s.soft_deleted ? s.version : versionTitle(s)}>
                   {s.version || "—"}
                   {s.short_commit && <span className="ml-1 text-faint">{s.short_commit}</span>}
                   {/* Flag a version the service reported about itself
                       rather than one recorded at deploy, and flag the
                       two disagreeing — which means the deploy did not
                       replace the running code. */}
-                  {s.version_source === "probe" && <span className="ml-1 text-faint">live</span>}
-                  {s.version_source === "deploy" && s.live_version && s.live_version !== s.version && (
+                  {!s.soft_deleted && s.version_source === "probe" && <span className="ml-1 text-faint">live</span>}
+                  {!s.soft_deleted && s.version_source === "deploy" && s.live_version && s.live_version !== s.version && (
                     <Pill tone="warn" title={`Deployed ${s.version}, but the service reports ${s.live_version} — the deploy may not have replaced the running code`}>
                       drift
                     </Pill>

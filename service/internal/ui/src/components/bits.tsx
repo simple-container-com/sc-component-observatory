@@ -63,6 +63,14 @@ export function Pill({ children, tone = "neutral", title }: { children: React.Re
   );
 }
 
+export function DeregisteredBadge({ at }: { at?: string }) {
+  return (
+    <Pill title={at ? exact(at) : undefined}>
+      {at ? <time dateTime={at}>deregistered {relTime(at)}</time> : "deregistered"}
+    </Pill>
+  );
+}
+
 export function Empty({ title, children }: { title: string; children?: React.ReactNode }) {
   return (
     <div className="card p-8 text-center">

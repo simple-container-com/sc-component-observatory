@@ -49,6 +49,8 @@ export interface Service {
   /** Telemetry handles were guessed from naming, not published. */
   inferred: boolean;
   stale: boolean;
+  soft_deleted?: boolean;
+  deregistered_at?: string;
   telemetry_ready: boolean;
   health: Health;
   health_at: string;

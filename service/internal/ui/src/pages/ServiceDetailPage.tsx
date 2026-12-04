@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, ChevronRight, ExternalLink, RefreshCw, Search } from "lucide-react";
 import { api, describeError } from "@/api/client";
 import type { ConfigChange, ConfigDiff, DeployEvent, MetricSeries } from "@/api/types";
-import { ErrorBox, HealthBadge, Pill, Spinner, exact, relTime } from "@/components/bits";
+import { DeregisteredBadge, ErrorBox, HealthBadge, Pill, Spinner, exact, relTime } from "@/components/bits";
 
 export function ServiceDetailPage() {
   const { stack = "" } = useParams();
@@ -37,18 +37,22 @@ export function ServiceDetailPage() {
     <div className="space-y-5">
       {back}
 
-      <div>
+      <div className={s.soft_deleted ? "text-muted" : undefined}>
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-xl font-semibold">{s.service || s.stack}</h1>
           {s.env && <Pill>{s.env}</Pill>}
-          <HealthBadge status={s.health} title={s.health_at ? `Last probe ${exact(s.health_at)}` : "Never probed"} />
+          {s.soft_deleted ? (
+            <DeregisteredBadge at={s.deregistered_at} />
+          ) : (
+            <HealthBadge status={s.health} title={s.health_at ? `Last probe ${exact(s.health_at)}` : "Never probed"} />
+          )}
         </div>
         <p className="mt-1 font-mono text-xs text-faint">{s.stack}</p>
       </div>
 
       {/* Deploy facts — the core question this dashboard answers. */}
       <div className="card p-4">
-        <h2 className="text-sm font-medium">Current deploy</h2>
+        <h2 className="text-sm font-medium">{s.soft_deleted ? "Last deploy" : "Current deploy"}</h2>
         <dl className="mt-3 grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
           <Fact
             label="Version"
@@ -58,9 +62,9 @@ export function ServiceDetailPage() {
                probe-time one look identical, and their disagreeing is
                the interesting case. */
             title={
-              s.version_source === "probe"
+              !s.soft_deleted && s.version_source === "probe"
                 ? `${s.version} — reported by the service itself (no version was recorded at deploy)`
-                : s.live_version && s.live_version !== s.version
+                : !s.soft_deleted && s.live_version && s.live_version !== s.version
                   ? `Deployed ${s.version}, but the service reports ${s.live_version}. The deploy may not have replaced the running code.`
                   : s.version
             }
@@ -91,7 +95,7 @@ export function ServiceDetailPage() {
 
       {/* Per-region health. Shown separately from the summary badge
           because a partial outage is the case a single status hides. */}
-      {regions.length > 0 && (
+      {!s.soft_deleted && regions.length > 0 && (
         <div className="card p-4">
           <h2 className="text-sm font-medium">Health by region</h2>
           <ul className="mt-3 space-y-2">
