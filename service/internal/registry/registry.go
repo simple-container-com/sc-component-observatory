@@ -31,7 +31,8 @@ type Store interface {
 	Put(ctx context.Context, rec ServiceRecord) error
 
 	// Delete removes a record and its deploy history. Idempotent — a
-	// missing stack is not an error.
+	// missing stack is not an error. Operator-only: a consumer's own
+	// deregistration is SoftDelete.
 	Delete(ctx context.Context, stack string) error
 
 	// AppendDeployEvent records one registration. Idempotent on
@@ -173,6 +174,8 @@ func Register(ctx context.Context, store Store, incoming ServiceRecord, now time
 	now = now.UTC()
 	rec := incoming
 	rec.Service, rec.Env = SplitStack(rec.Stack)
+	// rec starts from the registration, never from the stored record, so a
+	// soft-deleted service is revived here; do not carry SoftDeleted over.
 	rec.LastSeenAt = now
 	if rec.DeployedAt.IsZero() {
 		rec.DeployedAt = now
@@ -310,4 +313,24 @@ func SortRecords(recs []ServiceRecord) {
 		}
 		return recs[i].Stack < recs[j].Stack
 	})
+}
+
+// SoftDelete retires a service its consumer deregistered. The record and
+// its history stay; the prober skips it until a registration revives it.
+// found=false when the stack is unknown. Retiring an already retired
+// service keeps its first DeregisteredAt.
+func SoftDelete(ctx context.Context, store Store, stack string, now time.Time) (ServiceRecord, bool, error) {
+	rec, found, err := store.Get(ctx, stack)
+	if err != nil || !found {
+		return ServiceRecord{}, found, err
+	}
+	if rec.SoftDeleted {
+		return rec, true, nil
+	}
+	rec.SoftDeleted = true
+	rec.DeregisteredAt = now.UTC()
+	if err := store.Put(ctx, rec); err != nil {
+		return ServiceRecord{}, true, err
+	}
+	return rec, true, nil
 }

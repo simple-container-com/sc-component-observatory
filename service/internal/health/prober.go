@@ -278,6 +278,11 @@ func Sweep(ctx context.Context, store registry.Store, prober Prober, cfg SweepCo
 	}
 	var jobs []job
 	for _, rec := range records {
+		if rec.SoftDeleted {
+			// Deregistered by its consumer: not probed, so no down edge
+			// or alert for a stack that was retired on purpose.
+			continue
+		}
 		if rec.EndpointURL == "" {
 			// Nothing to probe. Recorded as unknown so the dashboard
 			// distinguishes "no endpoint published" from "down" — the
