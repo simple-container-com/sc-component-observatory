@@ -153,9 +153,6 @@ Migrating an existing deployment:
    Existing operator sessions end, so log in again. Privileged tokens that anyone
    minted earlier with `signingKey` stop working at the same moment.
 
-Residual risk, not addressed here: `signingKey` is still one symmetric key shared by
-every consumer, so a consumer that holds it can mint `register`/`deregister` tokens for any other tenant.
-
 When a consumer stack is destroyed, the plugin's PreDestroy deregisters it
 (`DELETE /api/v1/services/{stack}` with a short-lived `deregister` token for that stack
 only). SC core makes the same call when a deploy drops this component from the stack's
@@ -177,6 +174,47 @@ sees what preceding entries published:
         - mongodb
         - my-observatory
 ```
+
+### Per-tenant signing keys
+
+Tenant tokens (`register`, `deregister`) are verified with a key derived for that tenant, not with
+`signingKey` itself:
+
+```
+tenantKey = hex(HMAC-SHA256(signingKey, "sc-tenant-key/v1:" + tenant))
+```
+
+`tenant` is the token's `tenant` claim: the consumer stack name the plugin mints the token
+for. The service reads that claim before verification only to pick the key, so a consumer
+holding its own derived key cannot mint tokens for another tenant. A tenant token without
+a `tenant` claim gets 401. Operator and scheduler tokens are unchanged, and nothing else that uses `signingKey` on the service side changes.
+
+The plugin needs no change: it signs with whatever `signingKey` resolves to in the
+consumer's secrets scope. So the parent operator keeps the master `signingKey` in the
+parent's scope only and seals each consumer's derived key into that consumer's scope under
+the same secret name (`observatory-signing-key`). Derive it with:
+
+```sh
+printf %s "$MASTER_SIGNING_KEY" | hack/derive-tenant-key <tenant>
+```
+
+It prints the 64-character hex value with no trailing newline, which is the secret value
+as is. Go tooling can call `DeriveTenantKey` / `TenantSigningKey` from the `api` module.
+
+Transition: `acceptLegacyTenantKey` (provision-only, default `true` in this release, to
+be removed) also accepts tenant tokens signed with the master `signingKey`, and the
+service logs a WARN with `"tenant":"<name>"` for each one. That name is the exact argument
+for `hack/derive-tenant-key`.
+
+1. Deploy this release. Consumers keep working; master-signed tenant tokens log a WARN.
+2. For each consumer: derive its key, seal it into the consumer's scope under the same
+   secret name, redeploy the consumer. Its WARNs stop.
+3. When no WARNs remain, set `acceptLegacyTenantKey: false` and provision the parent
+   stack. Master-signed tenant tokens now get 401.
+
+The consumer plugin also keys its client-config redaction fingerprints with `signingKey`,
+so after the switch that consumer's fingerprints change once, which shows as one config
+diff in its deploy history.
 
 ## Storage
 

@@ -15,6 +15,9 @@
 //	OBSERVATORY_OPERATOR_PASSWORD    shared operator login secret; same ARN caveat.
 //	SERVICE_OPERATOR_JWT_SECRET      optional HS256 key for operator/scheduler
 //	                                 tokens and sessions; same ARN caveat.
+//	SERVICE_ACCEPT_LEGACY_TENANT_KEY also accept tenant tokens signed with
+//	                                 SERVICE_JWT_SECRET itself (default true;
+//	                                 to be removed).
 //	ADMIN_MIGRATION_TOKEN            bearer for the one-off
 //	                                 POST /admin/migrate-s3-to-goembedb; same ARN
 //	                                 caveat. Absent ⇒ the route is not mounted,
@@ -142,6 +145,12 @@ func run() error {
 	keys, err := api.NewSigningKeys(jwtSecret, operatorJWTSecret)
 	if err != nil {
 		return err
+	}
+	if keys.AcceptLegacyTenant, err = api.ParseAcceptLegacyTenantKey(os.Getenv("SERVICE_ACCEPT_LEGACY_TENANT_KEY")); err != nil {
+		return err
+	}
+	if keys.AcceptLegacyTenant {
+		slog.Warn("SERVICE_ACCEPT_LEGACY_TENANT_KEY: tenant tokens signed with the master SERVICE_JWT_SECRET are still accepted; set config.acceptLegacyTenantKey: false once every consumer holds its derived key")
 	}
 	if keys.Operator == nil {
 		slog.Warn("SERVICE_OPERATOR_JWT_SECRET unset: operator, scheduler and other privileged tokens verify against SERVICE_JWT_SECRET, which every consumer holds; set config.operatorSigningKey")

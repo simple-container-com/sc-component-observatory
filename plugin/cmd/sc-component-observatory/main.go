@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/hashicorp/go-hclog"
@@ -212,6 +213,8 @@ var componentDefaultsJSON = func() []byte {
 			// service log and display where it lives, and is the
 			// callback base for the dispatched query worker in slice 2.
 			"OBSERVATORY_SELF_URL": "$$sc:${resource:${name}.self-url}",
+			// Transition switch for master-signed tenant tokens.
+			"SERVICE_ACCEPT_LEGACY_TENANT_KEY": "$$sc:${resource:${name}.accept-legacy-tenant-key}",
 			// Storage wiring. STORAGE_* rather than OBSERVATORY_S3_*
 			// on purpose: sc-plugin-aws's generic storage-block → env
 			// translation already emits these names, and the backup
@@ -351,7 +354,7 @@ func schedulerTickRequest(requestID, path string) string {
 	return pApi.DefaultsSentinel + string(b)
 }
 
-var provisionOnlyFields = []string{"operatorPassword", "schedulerToken", "migrationToken", "operatorSigningKey"}
+var provisionOnlyFields = []string{"operatorPassword", "schedulerToken", "migrationToken", "operatorSigningKey", "acceptLegacyTenantKey"}
 
 func (p *observatoryPlugin) Schema(_ context.Context, _ *scpluginv1.SchemaRequest) (*scpluginv1.SchemaResponse, error) {
 	return &scpluginv1.SchemaResponse{
@@ -417,6 +420,8 @@ func (p *observatoryPlugin) Schema(_ context.Context, _ *scpluginv1.SchemaReques
 				// Verifies operator/scheduler tokens instead of signingKey,
 				// which every consumer holds. Provision-only.
 				"operatorSigningKey",
+				// Also accept master-signed tenant tokens. Provision-only.
+				"acceptLegacyTenantKey",
 				// Grandfather for the aws-lambda template's
 				// per-Component resource naming (sc-plugin-aws#28): keeps
 				// a Component deployed BEFORE that scoping on its
@@ -501,7 +506,8 @@ func (p *observatoryPlugin) PreProvision(stdctx context.Context, req *scpluginv1
 		// as a secret inside ComponentDefaults, because those defaults
 		// ship to every operator and must not assume one stack's secret
 		// names.
-		"scheduler-token": schedulerToken(raw),
+		"scheduler-token":          schedulerToken(raw),
+		"accept-legacy-tenant-key": acceptLegacyTenantKey(raw),
 	}
 
 	return runtime.RunPreProvision(
@@ -546,6 +552,19 @@ func schedulerToken(raw map[string]any) string {
 		return strings.TrimSpace(v)
 	}
 	return ""
+}
+
+// acceptLegacyTenantKey is "true" unless the operator set acceptLegacyTenantKey: false.
+func acceptLegacyTenantKey(raw map[string]any) string {
+	switch v := raw["acceptLegacyTenantKey"].(type) {
+	case bool:
+		return strconv.FormatBool(v)
+	case string:
+		if b, err := strconv.ParseBool(strings.TrimSpace(v)); err == nil {
+			return strconv.FormatBool(b)
+		}
+	}
+	return "true"
 }
 
 // storageRegion defaults to eu-central-1, matching the fleet's primary.
