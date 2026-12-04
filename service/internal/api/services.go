@@ -94,6 +94,11 @@ type serviceJSON struct {
 	// Stale is computed server-side so the UI has no clock logic.
 	Stale bool `json:"stale"`
 
+	// SoftDeleted: the consumer deregistered this service; it is not
+	// probed and its history is kept. DeregisteredAt is RFC3339.
+	SoftDeleted    bool   `json:"soft_deleted,omitempty"`
+	DeregisteredAt string `json:"deregistered_at,omitempty"`
+
 	// TelemetryReady is false when we have no way to query this
 	// service's logs or metrics. Surfaced explicitly because an empty
 	// chart that looks like "no traffic" is worse than one that says
@@ -149,6 +154,10 @@ func toServiceJSON(r registry.ServiceRecord, now time.Time) serviceJSON {
 	}
 	if !r.DeployedAt.IsZero() {
 		out.DeployedAt = r.DeployedAt.UTC().Format(time.RFC3339)
+	}
+	out.SoftDeleted = r.SoftDeleted
+	if !r.DeregisteredAt.IsZero() {
+		out.DeregisteredAt = r.DeregisteredAt.UTC().Format(time.RFC3339)
 	}
 	if !r.FirstSeenAt.IsZero() {
 		out.FirstSeenAt = r.FirstSeenAt.UTC().Format(time.RFC3339)
@@ -293,13 +302,13 @@ func (c *ServicesConfig) Get(w http.ResponseWriter, r *http.Request) {
 
 // Delete serves `DELETE /api/v1/services/{stack}`: deregistration.
 //
-// An operator may retire any service. A consumer may retire only itself:
-// a "register" or "deregister" token whose tenant claim is exactly the
-// path's stack. That is the token a consumer-side destroy hook can hold;
-// a token for any other stack is a 403. SC core does call every plugin's
-// PreDestroy on a consumer destroy, but cannot hand it such a token yet
-// (see the plugin's PreDestroy), so today the operator path is the one
-// that runs.
+// An operator token hard-deletes any service: the record and its whole
+// deploy and health history. A consumer may retire only itself, with a
+// "register" or "deregister" token whose tenant claim is exactly the path's
+// stack; a token for any other stack is a 403. The plugin's PreDestroy sends
+// such a token when the stack is destroyed or drops this component from
+// `uses:`, and that call only soft-deletes: the service stops being probed,
+// its history stays for a postmortem, and its next registration revives it.
 func (c *ServicesConfig) Delete(w http.ResponseWriter, r *http.Request) {
 	if c.Registry == nil {
 		writeErr(w, http.StatusNotImplemented, "registry not wired")
@@ -310,8 +319,25 @@ func (c *ServicesConfig) Delete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "stack path param required")
 		return
 	}
-	if !mayDeregister(ClaimsFromContext(r.Context()), stack) {
+	claims := ClaimsFromContext(r.Context())
+	if !mayDeregister(claims, stack) {
 		writeErr(w, http.StatusForbidden, "token must be an operator token, or a register/deregister token for this stack")
+		return
+	}
+	if claims.Op != OpOperator {
+		rec, found, err := registry.SoftDelete(r.Context(), c.Registry, stack, c.now())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "deregister failed")
+			return
+		}
+		if !found {
+			writeErr(w, http.StatusNotFound, "service not registered")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{
+			"deregistered":    stack,
+			"deregistered_at": rec.DeregisteredAt.UTC().Format(time.RFC3339),
+		})
 		return
 	}
 	// 404 before deleting so a typo is visible rather than a silent

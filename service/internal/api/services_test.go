@@ -343,6 +343,10 @@ func TestRegisterRequest_CoversEveryRecordField(t *testing.T) {
 		// service/env that disagrees with the stack its JWT is scoped to.
 		"service": true,
 		"env":     true,
+		// Set only by the service on a consumer's deregistration, and
+		// cleared by every registration.
+		"soft_deleted":    true,
+		"deregistered_at": true,
 	}
 
 	dtoTags := jsonTags(reflect.TypeOf(registerRequest{}))
@@ -409,12 +413,109 @@ func TestDelete_ConsumerMayDeregisterOnlyItself(t *testing.T) {
 	if rr := do(t, m, "DELETE", "/api/v1/services/mine--staging", jwtFor(t, "deregister", "mine--staging"), nil); rr.Code != http.StatusOK {
 		t.Fatalf("own deregister: %d", rr.Code)
 	}
-	if _, found, _ := store.Get(context.Background(), "mine--staging"); found {
-		t.Fatal("record survived its own deregister")
+	if rec, found, _ := store.Get(context.Background(), "mine--staging"); !found || !rec.SoftDeleted {
+		t.Fatalf("own deregister must soft-delete, got found=%v rec=%+v", found, rec)
 	}
-	rr := do(t, m, "GET", "/api/v1/services", jwtFor(t, "operator", ""), nil)
-	if strings.Contains(rr.Body.String(), "mine--staging") || !strings.Contains(rr.Body.String(), "other--staging") {
-		t.Fatalf("list after deregister = %s", rr.Body.String())
+	if rec, _, _ := store.Get(context.Background(), "other--staging"); rec.SoftDeleted {
+		t.Fatal("deregistering one stack retired another")
+	}
+}
+
+// TestDelete_ConsumerDeregisterSoftDeletesAndKeepsHistory — a destroyed
+// stack's deploy and health history is what a postmortem needs, so the
+// consumer's own deregistration retires the record instead of erasing it.
+func TestDelete_ConsumerDeregisterSoftDeletesAndKeepsHistory(t *testing.T) {
+	cfg, store := newCfg()
+	m := mux(cfg)
+	ctx := context.Background()
+	stack := "gone--staging"
+	if rr := do(t, m, "POST", "/api/v1/services/register", jwtFor(t, "register", stack), registerBody(stack, "v1", true)); rr.Code != http.StatusOK {
+		t.Fatalf("seed: %d", rr.Code)
+	}
+	if err := store.PutHealth(ctx, registry.HealthResult{Stack: stack, Status: registry.HealthUp, At: now0}); err != nil {
+		t.Fatal(err)
+	}
+
+	rr := do(t, m, "DELETE", "/api/v1/services/"+stack, jwtFor(t, "deregister", stack), nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("deregister: %d %s", rr.Code, rr.Body.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || body["deregistered"] != stack || body["deregistered_at"] != now0.Format(time.RFC3339) {
+		t.Fatalf("response = %s", rr.Body.String())
+	}
+
+	rec, found, _ := store.Get(ctx, stack)
+	if !found || !rec.SoftDeleted || !rec.DeregisteredAt.Equal(now0) {
+		t.Fatalf("record = found %v %+v, want soft-deleted at %v", found, rec, now0)
+	}
+	if deploys, _ := store.DeployHistory(ctx, stack, 0); len(deploys) != 1 {
+		t.Errorf("deploy history = %d events, want 1 kept", len(deploys))
+	}
+	if hist, _ := store.HealthHistory(ctx, stack, 0); len(hist) != 1 {
+		t.Errorf("health history = %d results, want 1 kept", len(hist))
+	}
+
+	list := do(t, m, "GET", "/api/v1/services", jwtFor(t, "operator", ""), nil)
+	if !strings.Contains(list.Body.String(), `"soft_deleted":true`) || !strings.Contains(list.Body.String(), `"deregistered_at":"`+now0.Format(time.RFC3339)+`"`) {
+		t.Errorf("list must show the retired service with its flags: %s", list.Body.String())
+	}
+
+	cfg.Now = func() time.Time { return now0.Add(time.Hour) }
+	if rr := do(t, m, "DELETE", "/api/v1/services/"+stack, jwtFor(t, "deregister", stack), nil); rr.Code != http.StatusOK {
+		t.Fatalf("second deregister: %d, want idempotent 200", rr.Code)
+	}
+	if rec, _, _ := store.Get(ctx, stack); !rec.DeregisteredAt.Equal(now0) {
+		t.Errorf("a repeated deregister moved deregistered_at to %v", rec.DeregisteredAt)
+	}
+	if rr := do(t, m, "DELETE", "/api/v1/services/typo--staging", jwtFor(t, "deregister", "typo--staging"), nil); rr.Code != http.StatusNotFound {
+		t.Errorf("unknown stack: %d, want 404", rr.Code)
+	}
+}
+
+// TestDelete_OperatorStillHardDeletes — the operator's DELETE means "be rid
+// of it", record and history.
+func TestDelete_OperatorStillHardDeletes(t *testing.T) {
+	cfg, store := newCfg()
+	m := mux(cfg)
+	ctx := context.Background()
+	stack := "gone--staging"
+	if rr := do(t, m, "POST", "/api/v1/services/register", jwtFor(t, "register", stack), registerBody(stack, "v1", true)); rr.Code != http.StatusOK {
+		t.Fatalf("seed: %d", rr.Code)
+	}
+	if rr := do(t, m, "DELETE", "/api/v1/services/"+stack, jwtFor(t, "operator", ""), nil); rr.Code != http.StatusOK {
+		t.Fatalf("operator delete: %d", rr.Code)
+	}
+	if _, found, _ := store.Get(ctx, stack); found {
+		t.Fatal("operator delete left the record")
+	}
+	if deploys, _ := store.DeployHistory(ctx, stack, 0); len(deploys) != 0 {
+		t.Errorf("operator delete left %d deploy events", len(deploys))
+	}
+}
+
+// TestRegister_RevivesSoftDeleted — a stack deployed again after a destroy
+// is live again.
+func TestRegister_RevivesSoftDeleted(t *testing.T) {
+	cfg, store := newCfg()
+	m := mux(cfg)
+	stack := "back--staging"
+	for i, step := range []struct{ method, path, op string }{
+		{"POST", "/api/v1/services/register", "register"},
+		{"DELETE", "/api/v1/services/" + stack, "deregister"},
+		{"POST", "/api/v1/services/register", "register"},
+	} {
+		var body any
+		if step.method == "POST" {
+			body = registerBody(stack, "v1", true)
+		}
+		if rr := do(t, m, step.method, step.path, jwtFor(t, step.op, stack), body); rr.Code != http.StatusOK {
+			t.Fatalf("step %d: %d", i, rr.Code)
+		}
+	}
+	rec, _, _ := store.Get(context.Background(), stack)
+	if rec.SoftDeleted || !rec.DeregisteredAt.IsZero() {
+		t.Fatalf("register did not revive: %+v", rec)
 	}
 }
 

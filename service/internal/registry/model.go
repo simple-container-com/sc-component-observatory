@@ -147,6 +147,13 @@ type ServiceRecord struct {
 	// probe lives better than a fleet-wide default does.
 	HealthPath string `bson:"healthPath,omitempty" json:"health_path,omitempty"`
 
+	// SoftDeleted marks a service its consumer deregistered: the stack was
+	// destroyed, or dropped this component from `uses:`. It is no longer
+	// probed, but the record and its deploy and health history are kept for
+	// a postmortem. The next registration revives it.
+	SoftDeleted    bool      `bson:"softDeleted,omitempty" json:"soft_deleted,omitempty"`
+	DeregisteredAt time.Time `bson:"deregisteredAt,omitzero" json:"deregistered_at,omitzero"`
+
 	// ClientConfig is the consumer's FULL resolved client config as the
 	// plugin saw it at deploy time, stored verbatim.
 	//

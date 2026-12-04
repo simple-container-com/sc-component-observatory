@@ -158,7 +158,14 @@ every consumer, so a consumer that holds it can mint `register`/`deregister` tok
 
 When a consumer stack is destroyed, the plugin's PreDestroy deregisters it
 (`DELETE /api/v1/services/{stack}` with a short-lived `deregister` token for that stack
-only). Set `deregisterOnDestroy: false` on the component config to keep the record. A
+only). SC core makes the same call when a deploy drops this component from the stack's
+`uses:`. Deregistration is a soft delete: the service is marked `soft_deleted` with a
+`deregistered_at` time, is no longer probed or counted as down, and keeps its deploy
+and health history for a postmortem. It stays in `GET /api/v1/services` with those
+flags, and its next registration revives it. An operator token on the same route
+still hard-deletes the record and its history.
+
+Set `deregisterOnDestroy: false` on the component config to skip deregistration. A
 failure only warns and never blocks the destroy. Needs an SC core that sends
 `PreDestroyRequest.used_resources`; an older core sends none.
 

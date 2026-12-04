@@ -426,3 +426,36 @@ func TestColocated_DeleteRemovesLatestHealthPointers(t *testing.T) {
 		t.Fatalf("pointers left: %+v", left)
 	}
 }
+
+// TestColocated_SoftDeleteRoundTripsAndKeepsHistory — the flags survive the
+// production store's serialisation, and nothing under the deploy prefix is
+// touched; a registration clears them again.
+func TestColocated_SoftDeleteRoundTripsAndKeepsHistory(t *testing.T) {
+	ctx := context.Background()
+	store, _ := colocated(t)
+
+	if _, err := Register(ctx, store, awsRecord("gone--staging", "v1"), t0); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	at := t0.Add(time.Hour)
+	if _, found, err := SoftDelete(ctx, store, "gone--staging", at); err != nil || !found {
+		t.Fatalf("soft delete: found=%v err=%v", found, err)
+	}
+	rec, found, _ := store.Get(ctx, "gone--staging")
+	if !found || !rec.SoftDeleted || !rec.DeregisteredAt.Equal(at) {
+		t.Fatalf("after soft delete: found=%v %+v", found, rec)
+	}
+	if hist, _ := store.DeployHistory(ctx, "gone--staging", 0); len(hist) != 1 {
+		t.Errorf("history = %d, want 1 kept", len(hist))
+	}
+	if _, found, _ := SoftDelete(ctx, store, "nope--staging", at); found {
+		t.Error("soft delete of an unknown stack reported found")
+	}
+
+	if _, err := Register(ctx, store, awsRecord("gone--staging", "v1"), at.Add(time.Hour)); err != nil {
+		t.Fatalf("re-register: %v", err)
+	}
+	if rec, _, _ := store.Get(ctx, "gone--staging"); rec.SoftDeleted || !rec.DeregisteredAt.IsZero() {
+		t.Fatalf("re-register did not revive: %+v", rec)
+	}
+}

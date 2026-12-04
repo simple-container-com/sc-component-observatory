@@ -278,3 +278,36 @@ func TestSweep_FallbackNeverRetriesTheDefault(t *testing.T) {
 		t.Errorf("paths probed = %v, want [/healthz /health /api/status]", paths)
 	}
 }
+
+// TestSweep_SkipsSoftDeleted — a service its consumer deregistered was
+// retired on purpose: probing it would only record a down edge and alert.
+func TestSweep_SkipsSoftDeleted(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	store := registry.NewInMemoryStore()
+	for _, stack := range []string{"live--staging", "retired--staging"} {
+		if _, err := registry.Register(ctx, store, registry.ServiceRecord{Stack: stack, EndpointURL: srv.URL}, time.Now().UTC()); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+	}
+	if _, found, err := registry.SoftDelete(ctx, store, "retired--staging", time.Now().UTC()); err != nil || !found {
+		t.Fatalf("soft delete: found=%v err=%v", found, err)
+	}
+
+	res, err := Sweep(ctx, store, NewHTTPProber(2*time.Second), SweepConfig{DefaultPath: "/healthz"})
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if len(res) != 1 || res[0].Stack != "live--staging" {
+		t.Fatalf("results = %+v, want only live--staging", res)
+	}
+	if hits != 1 {
+		t.Errorf("probe hits = %d, want 1", hits)
+	}
+}
