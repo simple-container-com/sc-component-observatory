@@ -296,7 +296,7 @@ func TestSweep_SkipsSoftDeleted(t *testing.T) {
 			t.Fatalf("register: %v", err)
 		}
 	}
-	if _, found, err := registry.SoftDelete(ctx, store, "retired--staging", time.Now().UTC()); err != nil || !found {
+	if _, found, err := registry.SoftDelete(ctx, store, "retired--staging", "", time.Now().UTC()); err != nil || !found {
 		t.Fatalf("soft delete: found=%v err=%v", found, err)
 	}
 

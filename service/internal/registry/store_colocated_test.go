@@ -438,7 +438,7 @@ func TestColocated_SoftDeleteRoundTripsAndKeepsHistory(t *testing.T) {
 		t.Fatalf("register: %v", err)
 	}
 	at := t0.Add(time.Hour)
-	if _, found, err := SoftDelete(ctx, store, "gone--staging", at); err != nil || !found {
+	if _, found, err := SoftDelete(ctx, store, "gone--staging", "", at); err != nil || !found {
 		t.Fatalf("soft delete: found=%v err=%v", found, err)
 	}
 	rec, found, _ := store.Get(ctx, "gone--staging")
@@ -448,7 +448,7 @@ func TestColocated_SoftDeleteRoundTripsAndKeepsHistory(t *testing.T) {
 	if hist, _ := store.DeployHistory(ctx, "gone--staging", 0); len(hist) != 1 {
 		t.Errorf("history = %d, want 1 kept", len(hist))
 	}
-	if _, found, _ := SoftDelete(ctx, store, "nope--staging", at); found {
+	if _, found, _ := SoftDelete(ctx, store, "nope--staging", "", at); found {
 		t.Error("soft delete of an unknown stack reported found")
 	}
 

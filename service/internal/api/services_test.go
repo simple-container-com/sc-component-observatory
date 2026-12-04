@@ -347,6 +347,8 @@ func TestRegisterRequest_CoversEveryRecordField(t *testing.T) {
 		// cleared by every registration.
 		"soft_deleted":    true,
 		"deregistered_at": true,
+		// The tenant-to-project binding comes from the verified token.
+		"project": true,
 	}
 
 	dtoTags := jsonTags(reflect.TypeOf(registerRequest{}))

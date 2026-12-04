@@ -59,6 +59,13 @@ type Claims struct {
 	// Tenant scopes a registration token to exactly one stack.
 	Tenant string `json:"tenant"`
 
+	// Project is the consumer's SC project. It picks a tenant op's
+	// verification key and is checked against the tenant's binding.
+	Project string `json:"project,omitempty"`
+
+	// legacy marks a tenant token accepted with the master key.
+	legacy bool
+
 	jwt.RegisteredClaims
 }
 

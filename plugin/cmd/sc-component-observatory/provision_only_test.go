@@ -38,3 +38,14 @@ func TestProcessorConfig_TemplateTypeFromRequest(t *testing.T) {
 		t.Errorf("TemplateType from an older core = %q, want empty", got)
 	}
 }
+
+func TestProcessorConfig_ProjectFromHeader(t *testing.T) {
+	p := &observatoryPlugin{}
+	req := &scpluginv1.ComputeProcessRequest{Header: &scpluginv1.RequestHeader{StackName: "app--staging", ProjectName: "app"}}
+	if got := p.processorConfig(req, nil).Project; got != "app" {
+		t.Errorf("Project = %q, want the header's project_name", got)
+	}
+	if got := p.processorConfig(&scpluginv1.ComputeProcessRequest{}, nil).Project; got != "" {
+		t.Errorf("Project from an older core = %q, want empty", got)
+	}
+}

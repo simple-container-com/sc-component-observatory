@@ -154,6 +154,11 @@ type ServiceRecord struct {
 	SoftDeleted    bool      `bson:"softDeleted,omitempty" json:"soft_deleted,omitempty"`
 	DeregisteredAt time.Time `bson:"deregisteredAt,omitzero" json:"deregistered_at,omitzero"`
 
+	// Project is the SC project this tenant is bound to: the project claim of
+	// its first tenant op signed with a project key. Set only by the service,
+	// kept across soft delete, and removed only with the record.
+	Project string `bson:"project,omitempty" json:"project,omitempty"`
+
 	// ClientConfig is the consumer's FULL resolved client config as the
 	// plugin saw it at deploy time, stored verbatim.
 	//

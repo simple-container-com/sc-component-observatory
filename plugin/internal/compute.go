@@ -73,6 +73,10 @@ type ProcessorConfig struct {
 	// TemplateType is ComputeProcessRequest.template_type: the server.yaml
 	// type of the consumer's template. Empty against an older SC core.
 	TemplateType string
+
+	// Project is RequestHeader.project_name, carried as the tenant token's
+	// project claim. Empty against an older SC core.
+	Project string
 }
 
 // Processor is the ComputeProcessor for a `uses: [my-observatory]`
@@ -145,7 +149,7 @@ func (p *Processor) Process(ctx *sdk.Context, _ api.Stack, input api.ResourceInp
 	// fingerprints land in. See redact.
 	rec := p.buildRecord(ctx.Context(), stackName, p.cfg.TemplateType, input, collector, p.cfg.ClientConfig, []byte(signingKey))
 
-	token, err := mintJWT(signingKey, stackName, jwtLifetime)
+	token, err := mintJWT(signingKey, stackName, p.cfg.Project, jwtLifetime)
 	if err != nil {
 		return nil, errors.Wrap(err, "mint registration JWT")
 	}
@@ -440,11 +444,13 @@ func jitteredBackoff(seconds int) time.Duration {
 // mintJWT produces the short-TTL registration token. `op: register`
 // and a `tenant` claim pinned to the consumer stack, so the service can
 // refuse a consumer registering under another's name.
-func mintJWT(signingKey, stackName string, ttl time.Duration) (string, error) {
-	return mintTenantJWT(signingKey, "register", stackName, ttl)
+func mintJWT(signingKey, stackName, project string, ttl time.Duration) (string, error) {
+	return mintTenantJWT(signingKey, "register", stackName, project, ttl)
 }
 
-func mintTenantJWT(signingKey, op, stackName string, ttl time.Duration) (string, error) {
+// mintTenantJWT adds a project claim when project is known; the service
+// picks the verification key from it.
+func mintTenantJWT(signingKey, op, stackName, project string, ttl time.Duration) (string, error) {
 	now := time.Now()
 	claims := jwt.MapClaims{
 		"op":     op,
@@ -454,6 +460,9 @@ func mintTenantJWT(signingKey, op, stackName string, ttl time.Duration) (string,
 		"iat":    now.Unix(),
 		"nbf":    now.Add(-5 * time.Second).Unix(),
 		"exp":    now.Add(ttl).Unix(),
+	}
+	if project != "" {
+		claims["project"] = project
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(signingKey))
 }

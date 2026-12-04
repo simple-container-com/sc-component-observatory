@@ -20,9 +20,11 @@ import (
 // so a consumer that holds signingKey cannot mint one. Unset keeps the
 // single-key behaviour.
 //
-// A tenant op verifies against the key derived from Tenant for the token's
-// tenant claim, so a consumer holding its own derived key cannot mint
-// tokens for another tenant. AcceptLegacyTenant also accepts tenant tokens
+// A tenant op must carry tenant and project claims and verifies against the
+// key derived from Tenant for the project claim, so a consumer holding its
+// project's derived key cannot mint tokens for another project. Which tenants
+// a project may act for is the tenant-to-project binding the handlers enforce
+// (see tenant_binding.go). AcceptLegacyTenant also accepts tenant tokens
 // signed with Tenant itself; it is a transition switch, to be removed.
 type SigningKeys struct {
 	Tenant             []byte
@@ -69,14 +71,20 @@ func (k SigningKeys) keyFunc(t *jwt.Token) (any, error) {
 		if c.Tenant == "" {
 			return nil, errNoTenant
 		}
-		return tenantSigningKey(k.Tenant, c.Tenant), nil
+		if c.Project == "" {
+			return nil, errNoProject
+		}
+		return projectSigningKey(k.Tenant, c.Project), nil
 	}
 	return k.ForOp(c.Op), nil
 }
 
-var errNoTenant = errors.New("tenant token carries no tenant claim")
+var (
+	errNoTenant  = errors.New("tenant token carries no tenant claim")
+	errNoProject = errors.New("tenant token carries no project claim")
+)
 
-// parse verifies raw. The unverified tenant claim only picks the key.
+// parse verifies raw. The unverified project claim only picks the key.
 func (k SigningKeys) parse(raw string) (*Claims, error) {
 	hs256 := jwt.WithValidMethods([]string{"HS256"})
 	claims := &Claims{}
@@ -84,15 +92,17 @@ func (k SigningKeys) parse(raw string) (*Claims, error) {
 	if err == nil {
 		return claims, nil
 	}
-	if !k.AcceptLegacyTenant || !errors.Is(err, jwt.ErrTokenSignatureInvalid) || !tenantOps[claims.Op] {
+	if !k.AcceptLegacyTenant || !tenantOps[claims.Op] ||
+		!(errors.Is(err, jwt.ErrTokenSignatureInvalid) || errors.Is(err, errNoProject)) {
 		return nil, err
 	}
 	legacy := &Claims{}
 	if _, lerr := jwt.ParseWithClaims(raw, legacy, func(*jwt.Token) (any, error) { return k.Tenant, nil }, hs256); lerr != nil {
 		return nil, err
 	}
-	slog.Warn("tenant token signed with the master signingKey: seal this tenant's derived key into its secrets scope before acceptLegacyTenantKey is turned off",
-		"tenant", legacy.Tenant, "op", legacy.Op)
+	legacy.legacy = true
+	slog.Warn("tenant token signed with the master signingKey: seal its project's derived key into the project's secrets scope before acceptLegacyTenantKey is turned off",
+		"tenant", legacy.Tenant, "project", legacy.Project, "op", legacy.Op)
 	return legacy, nil
 }
 

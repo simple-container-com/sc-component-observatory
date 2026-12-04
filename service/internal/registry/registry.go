@@ -228,6 +228,9 @@ func Register(ctx context.Context, store Store, incoming ServiceRecord, now time
 		if rec.HealthPath == "" {
 			rec.HealthPath = existing.HealthPath
 		}
+		if existing.Project != "" {
+			rec.Project = existing.Project
+		}
 		if rec.TemplateType == "" && rec.Template == existing.Template {
 			rec.TemplateType = existing.TemplateType
 		}
@@ -318,17 +321,24 @@ func SortRecords(recs []ServiceRecord) {
 // SoftDelete retires a service its consumer deregistered. The record and
 // its history stay; the prober skips it until a registration revives it.
 // found=false when the stack is unknown. Retiring an already retired
-// service keeps its first DeregisteredAt.
-func SoftDelete(ctx context.Context, store Store, stack string, now time.Time) (ServiceRecord, bool, error) {
+// service keeps its first DeregisteredAt. A non-empty project binds a
+// tenant that has none yet.
+func SoftDelete(ctx context.Context, store Store, stack, project string, now time.Time) (ServiceRecord, bool, error) {
 	rec, found, err := store.Get(ctx, stack)
 	if err != nil || !found {
 		return ServiceRecord{}, found, err
 	}
-	if rec.SoftDeleted {
+	bind := rec.Project == "" && project != ""
+	if bind {
+		rec.Project = project
+	}
+	if rec.SoftDeleted && !bind {
 		return rec, true, nil
 	}
-	rec.SoftDeleted = true
-	rec.DeregisteredAt = now.UTC()
+	if !rec.SoftDeleted {
+		rec.SoftDeleted = true
+		rec.DeregisteredAt = now.UTC()
+	}
 	if err := store.Put(ctx, rec); err != nil {
 		return ServiceRecord{}, true, err
 	}

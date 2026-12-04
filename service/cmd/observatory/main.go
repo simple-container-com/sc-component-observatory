@@ -150,7 +150,7 @@ func run() error {
 		return err
 	}
 	if keys.AcceptLegacyTenant {
-		slog.Warn("SERVICE_ACCEPT_LEGACY_TENANT_KEY: tenant tokens signed with the master SERVICE_JWT_SECRET are still accepted; set config.acceptLegacyTenantKey: false once every consumer holds its derived key")
+		slog.Warn("SERVICE_ACCEPT_LEGACY_TENANT_KEY: tenant tokens signed with the master SERVICE_JWT_SECRET are still accepted; set config.acceptLegacyTenantKey: false once every consumer project's scope holds its derived key")
 	}
 	if keys.Operator == nil {
 		slog.Warn("SERVICE_OPERATOR_JWT_SECRET unset: operator, scheduler and other privileged tokens verify against SERVICE_JWT_SECRET, which every consumer holds; set config.operatorSigningKey")

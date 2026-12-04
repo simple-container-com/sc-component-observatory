@@ -1,0 +1,6 @@
+#!/bin/sh
+# Prints one consumer project's signingKey secret value, derived from the
+# master signingKey on stdin. Usage: hack/derive-project-key <project> < master-key
+set -eu
+cd "$(dirname "$0")/../api"
+exec go run ./cmd/derive-project-key "$@"

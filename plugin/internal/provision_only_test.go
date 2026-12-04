@@ -50,13 +50,19 @@ func (c *registerCapture) handler(w http.ResponseWriter, r *http.Request) {
 // and returns what it pushed to the service.
 func runProcess(t *testing.T, raw map[string]any, templateType string) (map[string]any, string) {
 	t.Helper()
+	return runProcessAs(t, raw, templateType, "")
+}
+
+// runProcessAs is runProcess with RequestHeader.project_name set to project.
+func runProcessAs(t *testing.T, raw map[string]any, templateType, project string) (map[string]any, string) {
+	t.Helper()
 	capture := &registerCapture{}
 	srv := httptest.NewServer(http.HandlerFunc(capture.handler))
 	defer srv.Close()
 	raw["ingress"] = map[string]any{"hostname": srv.URL}
 
 	clientCfg := map[string]any{"type": "cloud-compose", "parent": "org/infra", "template": "gke-ambient"}
-	p := NewProcessor(ProcessorConfig{ClientConfig: clientCfg, TemplateType: templateType})
+	p := NewProcessor(ProcessorConfig{ClientConfig: clientCfg, TemplateType: templateType, Project: project})
 	input := inputWithRaw(raw)
 	input.StackParams = &api.StackParams{StackName: "app--staging"}
 
@@ -118,5 +124,27 @@ func TestProcess_EmptyTemplateTypeFallsBackToName(t *testing.T) {
 	}
 	if _, ok := rec["template_type"]; ok {
 		t.Errorf("template_type sent while empty: %v", rec)
+	}
+}
+
+// The register token carries the header's project as its project claim, and
+// no project claim against an older core that sends none.
+func TestProcess_RegisterTokenCarriesProject(t *testing.T) {
+	for _, project := range []string{"app", ""} {
+		_, tok := runProcessAs(t, map[string]any{"signingKey": "0123456789abcdef0123456789abcdef"}, "", project)
+		claims := jwt.MapClaims{}
+		if _, _, err := jwt.NewParser().ParseUnverified(tok, claims); err != nil {
+			t.Fatalf("parse token: %v", err)
+		}
+		got, has := claims["project"].(string)
+		if project == "" && has {
+			t.Errorf("no project_name: token carries project=%q, want no project claim", got)
+		}
+		if project != "" && got != project {
+			t.Errorf("token project=%q, want %q", got, project)
+		}
+		if claims["tenant"] != "app--staging" {
+			t.Errorf("token tenant=%v, want app--staging", claims["tenant"])
+		}
 	}
 }
