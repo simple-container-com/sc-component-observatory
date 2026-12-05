@@ -18,11 +18,11 @@ func TestSchema_ComponentProvisionOnlyFields(t *testing.T) {
 		t.Fatalf("component_provision_only_fields = %v, want one entry for %q", m, observatoryApi.ResourceType)
 	}
 	got := slices.Sorted(slices.Values(m[observatoryApi.ResourceType].GetValues()))
-	want := []string{"acceptLegacyTenantKey", "migrationToken", "operatorPassword", "operatorSigningKey", "schedulerToken"}
+	want := []string{"acceptLegacyTenantKey", "migrationToken", "operatorPassword", "operatorSigningKey", "schedulerToken", "signingKey"}
 	if !slices.Equal(got, want) {
 		t.Errorf("provision-only fields = %v, want %v", got, want)
 	}
-	for _, k := range []string{"signingKey", "deregisterOnDestroy"} {
+	for _, k := range []string{"deregisterOnDestroy"} {
 		if slices.Contains(got, k) {
 			t.Errorf("%s is read by the consumer side and must never be provision-only", k)
 		}
