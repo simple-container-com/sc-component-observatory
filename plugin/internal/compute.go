@@ -77,6 +77,10 @@ type ProcessorConfig struct {
 	// Project is RequestHeader.project_name, carried as the tenant token's
 	// project claim. Empty against an older SC core.
 	Project string
+
+	// ResolveSecret looks up the per-project tenant key. Nil against an
+	// older SC core.
+	ResolveSecret ResolveSecretFunc
 }
 
 // Processor is the ComputeProcessor for a `uses: [my-observatory]`
@@ -138,9 +142,13 @@ func (p *Processor) Process(ctx *sdk.Context, _ api.Stack, input api.ResourceInp
 		}
 		serviceURL = parentURL
 	}
-	signingKey, err := p.readSigningKey(input)
-	if err != nil {
-		return nil, errors.Wrapf(err, "component %q unable to resolve signingKey", resName)
+	signingKey, keyErr := p.readSigningKey(input)
+	tenantKey, perProject := TenantSigningKey(ctx.Context(), p.cfg.ResolveSecret, resName, p.cfg.Project, signingKey)
+	if keyErr != nil && !perProject {
+		return nil, errors.Wrapf(keyErr, "component %q unable to resolve signingKey", resName)
+	}
+	if signingKey == "" {
+		signingKey = tenantKey
 	}
 
 	// The signingKey doubles as the redaction-fingerprint key: it is the
@@ -149,7 +157,7 @@ func (p *Processor) Process(ctx *sdk.Context, _ api.Stack, input api.ResourceInp
 	// fingerprints land in. See redact.
 	rec := p.buildRecord(ctx.Context(), stackName, p.cfg.TemplateType, input, collector, p.cfg.ClientConfig, []byte(signingKey))
 
-	token, err := mintJWT(signingKey, stackName, p.cfg.Project, jwtLifetime)
+	token, err := mintJWT(tenantKey, stackName, p.cfg.Project, jwtLifetime)
 	if err != nil {
 		return nil, errors.Wrap(err, "mint registration JWT")
 	}

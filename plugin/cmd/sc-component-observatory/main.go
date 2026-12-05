@@ -698,6 +698,7 @@ func (p *observatoryPlugin) processorConfig(req *scpluginv1.ComputeProcessReques
 		DeployIdentity: runtime.DeployIdentityFromHeader(req.GetHeader()),
 		TemplateType:   strings.TrimSpace(req.GetTemplateType()),
 		Project:        req.GetHeader().GetProjectName(),
+		ResolveSecret:  observatory.NewSecretResolver(req.GetHeader()),
 	}
 }
 
