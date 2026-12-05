@@ -191,10 +191,14 @@ cannot hold a different value per stack. The service reads the `project` claim b
 verification only to pick the key. A tenant token without a `tenant` or `project` claim gets
 401. Operator and scheduler tokens are unchanged, and nothing else that uses `signingKey` on the service side changes.
 
-The parent operator keeps the master `signingKey` in the parent's scope only and seals one
-derived key per consumer project into that project's scope, under the same secret name as
-the component's `signingKey` (`observatory-signing-key`). The plugin signs with whatever that name
-resolves to, so it needs no configuration. Derive the value with:
+The parent operator keeps the master `signingKey` in the parent's scope and seals one
+derived key per consumer project into that project's scope under its own name,
+`<resource>-project-key--<project>` (for a resource `my-observatory` and project `app`:
+`my-observatory-project-key--app`). At a consumer deploy and destroy the plugin asks SC core for
+that name through the SCCore `ResolveSecret` callback and signs tenant tokens with it; when the
+name is absent, or the core is too old to answer, it signs with `signingKey`. Do not seal the
+derived key under the master's name: one secret name with two values in two scopes of a stack
+is ambiguous for any key that opens both. Derive the value with:
 
 ```sh
 printf %s "$MASTER_SIGNING_KEY" | hack/derive-project-key <project>
@@ -219,8 +223,8 @@ one: their `project` claim is not authenticated. A plugin running against an SC 
 sends no `project_name` mints no `project` claim, so its tokens pass only as legacy.
 
 1. Deploy this release. Consumers keep working; master-signed tenant tokens log a WARN.
-2. For each consumer project: derive its key, seal it into the project's scope under the
-   same secret name, redeploy the project's stacks. Their WARNs stop, and each tenant binds
+2. For each consumer project: derive its key, seal it into the project's scope as
+   `<resource>-project-key--<project>`, redeploy the project's stacks. Their WARNs stop, and each tenant binds
    to its project on its first tenant op.
 3. When no WARNs remain, set `acceptLegacyTenantKey: false` and provision the parent
    stack. Master-signed tenant tokens now get 401.

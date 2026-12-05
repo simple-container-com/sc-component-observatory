@@ -62,7 +62,7 @@ func DeregisterUsed(ctx context.Context, publisher *scPlugin.Publisher, req *scp
 			publisher.Info("pre-destroy", fmt.Sprintf("%s is false on %q: %q stays registered", DeregisterOnDestroyKey, name, stack))
 			continue
 		}
-		status, err := deregisterOne(ctx, stack, req.GetHeader().GetProjectName(), u, raw)
+		status, err := deregisterOne(ctx, stack, req.GetHeader().GetProjectName(), u, raw, NewSecretResolver(req.GetHeader()))
 		switch {
 		case err != nil:
 			publisher.Warn("pre-destroy", fmt.Sprintf("deregister %q from %q failed, destroy continues: %v", stack, name, err))
@@ -110,13 +110,14 @@ func deregisterServiceURL(u *scpluginv1.PreDestroyUsedResource, raw map[string]a
 	return "", errors.Errorf("no ingress.hostname and no %s parent output", ServiceURLExport(u.GetResourceName()))
 }
 
-func deregisterOne(ctx context.Context, stack, project string, u *scpluginv1.PreDestroyUsedResource, raw map[string]any) (int, error) {
+func deregisterOne(ctx context.Context, stack, project string, u *scpluginv1.PreDestroyUsedResource, raw map[string]any, resolve ResolveSecretFunc) (int, error) {
 	if stack == "" {
 		return 0, errors.New("no consumer stack name on the request")
 	}
 	signingKey, _ := raw["signingKey"].(string)
+	signingKey, _ = TenantSigningKey(ctx, resolve, u.GetResourceName(), project, signingKey)
 	if signingKey == "" {
-		return 0, errors.New("signingKey not found on the component config")
+		return 0, errors.New("neither a project key nor signingKey is available for the component")
 	}
 	serviceURL, err := deregisterServiceURL(u, raw)
 	if err != nil {
