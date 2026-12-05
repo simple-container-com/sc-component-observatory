@@ -143,3 +143,54 @@ func TestProcess_RegistersWithProjectKey(t *testing.T) {
 		t.Errorf("register verified=%d rejected=%d, want one request signed with the project key", verified, rejected)
 	}
 }
+
+// Core strips signingKey from a consumer's view (provision-only): the project
+// key signs, and a project without one fails naming the secret to seal.
+func TestProcess_ConsumerWithoutSigningKey(t *testing.T) {
+	const projectKey = "the-project-key-for-app-0123456789abcdef"
+	var verified int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := jwt.Parse(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "),
+			func(*jwt.Token) (any, error) { return []byte(projectKey), nil }, jwt.WithValidMethods([]string{"HS256"})); err != nil {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		atomic.AddInt32(&verified, 1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	resolve := func(_ context.Context, ref string) (string, bool) {
+		if ref == "my-observatory-project-key--app" {
+			return projectKey, true
+		}
+		return "", false
+	}
+	run := func(project string) error {
+		in := api.ResourceInput{
+			Descriptor: &api.ResourceDescriptor{Type: "sc-observatory", Name: "my-observatory", Config: api.Config{Config: map[string]any{
+				"ingress": map[string]any{"hostname": strings.TrimPrefix(srv.URL, "https://")},
+			}}},
+			StackParams: &api.StackParams{StackName: "app--staging"},
+		}
+		collector := pApi.NewComputeContextCollector(context.Background(), logger.New(), "app--staging", "staging")
+		p := NewProcessor(ProcessorConfig{HTTPClient: srv.Client(), Project: project, ResolveSecret: resolve})
+		var procErr error
+		if err := sdk.RunErr(func(ctx *sdk.Context) error {
+			_, procErr = p.Process(ctx, api.Stack{}, in, collector, pApi.ProvisionParams{})
+			return nil
+		}, sdk.WithMocks("project", "stack", noResources{})); err != nil {
+			t.Fatal(err)
+		}
+		return procErr
+	}
+	if err := run("app"); err != nil {
+		t.Fatal(err)
+	}
+	if verified != 1 {
+		t.Errorf("verified=%d, want one register signed with the project key", verified)
+	}
+	err := run("other")
+	if err == nil || !strings.Contains(err.Error(), `"my-observatory-project-key--other"`) {
+		t.Errorf("project without a key: err = %v, want it to name the project key", err)
+	}
+}

@@ -354,7 +354,7 @@ func schedulerTickRequest(requestID, path string) string {
 	return pApi.DefaultsSentinel + string(b)
 }
 
-var provisionOnlyFields = []string{"operatorPassword", "schedulerToken", "migrationToken", "operatorSigningKey", "acceptLegacyTenantKey"}
+var provisionOnlyFields = []string{"operatorPassword", "schedulerToken", "migrationToken", "operatorSigningKey", "acceptLegacyTenantKey", "signingKey"}
 
 func (p *observatoryPlugin) Schema(_ context.Context, _ *scpluginv1.SchemaRequest) (*scpluginv1.SchemaResponse, error) {
 	return &scpluginv1.SchemaResponse{

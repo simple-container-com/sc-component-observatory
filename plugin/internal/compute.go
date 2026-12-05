@@ -145,10 +145,13 @@ func (p *Processor) Process(ctx *sdk.Context, _ api.Stack, input api.ResourceInp
 	signingKey, keyErr := p.readSigningKey(input)
 	tenantKey, perProject := TenantSigningKey(ctx.Context(), p.cfg.ResolveSecret, resName, p.cfg.Project, signingKey)
 	if keyErr != nil && !perProject {
-		return nil, errors.Wrapf(keyErr, "component %q unable to resolve signingKey", resName)
+		return nil, errors.Wrapf(keyErr, "component %q has neither its project key %q nor signingKey", resName, ProjectKeyRef(resName, p.cfg.Project))
 	}
 	if signingKey == "" {
 		signingKey = tenantKey
+	}
+	if perProject && p.cfg.Progress != nil {
+		p.cfg.Progress.Info("compute-process", fmt.Sprintf("signing tenant tokens with the project key %q", ProjectKeyRef(resName, p.cfg.Project)))
 	}
 
 	// The signingKey doubles as the redaction-fingerprint key: it is the
