@@ -166,3 +166,54 @@ func TestComposeHealthPath_MissingOrUnreadableIsSilent(t *testing.T) {
 		}
 	}
 }
+
+func TestComposeIngressPort(t *testing.T) {
+	for name, tc := range map[string]struct {
+		compose string
+		want    int
+	}{
+		"label wins": {`
+services:
+  app:
+    image: x
+    ports: ["9000:9000"]
+    labels:
+      "simple-container.com/ingress": "true"
+      "simple-container.com/ingress/port": "8080"
+`, 8080},
+		"single published port": {`
+services:
+  app:
+    image: x
+    ports: ["8080:8081"]
+    labels:
+      "simple-container.com/ingress": "true"
+`, 8081},
+		"ambiguous ports": {`
+services:
+  app:
+    image: x
+    ports: ["8080:8080", "9090:9090"]
+    labels:
+      "simple-container.com/ingress": "true"
+`, 0},
+		"bad label": {`
+services:
+  app:
+    image: x
+    ports: ["8080:8080"]
+    labels:
+      "simple-container.com/ingress": "true"
+      "simple-container.com/ingress/port": "http"
+`, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := ComposeIngressPort(context.Background(), writeCompose(t, tc.compose)); got != tc.want {
+				t.Errorf("ComposeIngressPort = %d, want %d", got, tc.want)
+			}
+		})
+	}
+	if got := ComposeIngressPort(context.Background(), map[string]any{}); got != 0 {
+		t.Errorf("no compose file: got %d, want 0", got)
+	}
+}
