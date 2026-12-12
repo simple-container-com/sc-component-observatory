@@ -249,6 +249,18 @@ var componentDefaultsJSON = func() []byte {
 			"GOEMBEDB_S3_BUCKET": "$$sc:${resource:${name}.storage-bucket}",
 		},
 	}
+	// Kubernetes templates: SC core applies the overlay for the template
+	// type `deployTo` resolves to, on top of everything above.
+	k3sDefaults := kubernetesTemplateDefaults()
+	// k3s ships exactly one storage class, local-path. SC's own fallback
+	// (standard-rwo) is GKE's and would leave the claim Pending forever here.
+	k3sDefaults["volumes"] = []any{
+		map[string]any{"name": "data", "mountPath": "/data", "storage": "5Gi", "accessModes": []any{"ReadWriteOnce"}, "storageClassName": "local-path"},
+	}
+	defaults[templateDefaultsKey] = map[string]any{
+		"k3s-cloudrun":        k3sDefaults,
+		"kubernetes-cloudrun": kubernetesTemplateDefaults(),
+	}
 	// The service image this plugin version ships with; see
 	// [defaultImage]. Omitted for an unstamped build.
 	if img := defaultImage(); img != "" {
@@ -262,6 +274,64 @@ var componentDefaultsJSON = func() []byte {
 	}
 	return b
 }()
+
+// templateDefaultsKey is SC core's pApi.ComponentTemplateDefaultsKey, spelled
+// out so this plugin still builds against an api release that predates it.
+const templateDefaultsKey = "templateDefaults"
+
+// kubernetesTemplateDefaults is the overlay for a k3s-cloudrun /
+// kubernetes-cloudrun template, expressed against the base defaults (null =
+// delete the base key).
+//
+//   - RWO volume at /data holds go-embedb's SQLite and the object store. One
+//     replica, and a rollout that stops the old pod before starting the new one
+//     (maxSurge 0): a ReadWriteOnce claim cannot be mounted by two pods.
+//   - The AWS/GCP bucket wiring is deleted, not blanked, and STORAGE_TYPE
+//     switches to the filesystem store. Point STORAGE_TYPE/BUCKET/ENDPOINT at an
+//     S3-compatible bucket (secrets via `secrets:`) to keep data off the cluster.
+//   - serviceAccount: SC creates the ServiceAccount and a read-only ClusterRole
+//     so the k8s telemetry provider can read pods, logs, metrics and Deployments
+//     of the services it watches. Nothing here writes.
+//   - OBSERVATORY_TICK_INTERVAL: nothing external calls the healthcheck tick
+//     here (no EventBridge, no Cloud Scheduler), so the service runs it itself.
+//   - LOCAL_DEBUG=true: outside Lambda the SDK serves plain HTTP only with it.
+func kubernetesTemplateDefaults() map[string]any {
+	return map[string]any{
+		"maxMemory": nil,
+		"timeout":   nil,
+		"storage":   nil,
+		"metadata":  nil,
+		"cloudrun":  nil,
+		"cloudExtras": map[string]any{
+			"lambdaRoutingType": nil,
+			"lambdaSchedules":   nil,
+			"awsRoles":          nil,
+			"rollingUpdate":     map[string]any{"maxSurge": 0, "maxUnavailable": 1},
+		},
+		"port":            8080,
+		"replicas":        1,
+		"imagePullPolicy": "IfNotPresent",
+		"volumes": []any{
+			map[string]any{"name": "data", "mountPath": "/data", "storage": "5Gi", "accessModes": []any{"ReadWriteOnce"}},
+		},
+		"serviceAccount": map[string]any{"rules": []any{
+			map[string]any{"apiGroups": []any{""}, "resources": []any{"pods", "pods/log", "namespaces"}, "verbs": []any{"get", "list"}},
+			map[string]any{"apiGroups": []any{"apps"}, "resources": []any{"deployments", "replicasets", "statefulsets"}, "verbs": []any{"get", "list"}},
+			map[string]any{"apiGroups": []any{"metrics.k8s.io"}, "resources": []any{"pods"}, "verbs": []any{"get", "list"}},
+		}},
+		"env": map[string]any{
+			"STORAGE_BUCKET":      nil,
+			"STORAGE_REGION":      nil,
+			"GOEMBEDB_S3_BUCKET":  nil,
+			"STORAGE_TYPE":        "filesystem",
+			"STORAGE_PATH":        "/data/objects",
+			"GOEMBEDB_SQLITE_DIR": "/data/goembedb",
+			"LOCAL_DEBUG":         "true",
+
+			"OBSERVATORY_TICK_INTERVAL": "5m",
+		},
+	}
+}
 
 // imageRepo is the Docker Hub repository this plugin's service image is
 // published to. Kept beside [defaultImage] because the two are a pair:
@@ -397,6 +467,8 @@ func (p *observatoryPlugin) Schema(_ context.Context, _ *scpluginv1.SchemaReques
 				// Kubernetes workload shape (k3s-cloudrun / kubernetes-cloudrun).
 				"port", "replicas", "command", "args", "resources", "volumes",
 				"readinessProbe", "livenessProbe", "startupProbe", "imagePullPolicy",
+				// ServiceAccount + RBAC rules SC creates for the workload.
+				"serviceAccount",
 				// GCP cloudrun template block (maxInstances, env, roles,
 				// schedules, ...); see the defaults above.
 				"cloudrun",

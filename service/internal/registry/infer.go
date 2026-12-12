@@ -20,6 +20,15 @@ const (
 
 	GCPResourceCloudRun     = "cloud_run_revision"
 	GCPResourceK8sContainer = "k8s_container"
+
+	// Kubernetes handles. Ref is the namespace; Dims["selector"] is the
+	// pod label selector. The k8s provider reads both kinds in-cluster.
+	KindK8sPodLogs = "k8s-pod-logs"
+	KindK8sMetrics = "k8s-metrics"
+
+	// K8sAppLabel is the label SC puts on every workload it deploys to a
+	// cluster; its value is the app name, which is also the namespace.
+	K8sAppLabel = "simple-container-com/app-name"
 )
 
 // DeriveSources returns the telemetry handles that follow from SC's own
@@ -93,6 +102,9 @@ func DeriveSources(stack, template, region string) []TelemetrySource {
 
 	case "gke-autopilot", "gcp-gke-autopilot":
 		return gcpSources(GCPResourceK8sContainer, "namespace_name", gkeNamespacePrefix(stack))
+
+	case "k3s-cloudrun", "kubernetes-cloudrun":
+		return k8sSources(stack)
 	}
 
 	// Yandex log groups are referenced by id, and k8s namespace/selector
@@ -100,6 +112,27 @@ func DeriveSources(stack, template, region string) []TelemetrySource {
 	// name. Nothing is the honest answer: the reader gets "no telemetry
 	// handles are recorded", not an empty log view.
 	return nil
+}
+
+// k8sSources derives the handles of a workload SC deployed to a plain
+// Kubernetes (k3s) cluster.
+//
+// Checked against the live bunker cluster: SC creates one namespace per
+// app, named after the app, and labels the Deployment and its pods
+// `simple-container-com/app-name=<app>`. The registry stack is
+// `<app>--<env>`, so the app is the stack without its env suffix. The
+// cloud-compose / client-stack layout (`<client>-<parent>` namespaces)
+// is not derivable and falls to a published handle instead.
+func k8sSources(stack string) []TelemetrySource {
+	app := gkeNamespacePrefix(stack)
+	if app == "" {
+		return nil
+	}
+	dims := func() map[string]string { return map[string]string{"selector": K8sAppLabel + "=" + app} }
+	return []TelemetrySource{
+		{Kind: KindK8sPodLogs, Ref: app, Dims: dims()},
+		{Kind: KindK8sMetrics, Ref: app, Dims: dims()},
+	}
 }
 
 // ecsSources derives the handles sc-plugin-aws's `ecs-fargate` template
@@ -255,6 +288,8 @@ func normalizedCloud(rec ServiceRecord) string {
 	switch strings.ToLower(strings.TrimSpace(templateKind(rec))) {
 	case "cloudrun", "gcp-cloudrun", "gke-autopilot", "gcp-gke-autopilot":
 		return CloudGCP
+	case "k3s-cloudrun", "kubernetes-cloudrun":
+		return CloudKubernetes
 	}
 	return rec.Cloud
 }

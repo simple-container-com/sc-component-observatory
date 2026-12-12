@@ -20,6 +20,8 @@ func TestCloudForTemplate(t *testing.T) {
 		{"gcp-gke-autopilot", CloudGCP, true},
 		{"cloudrun", CloudGCP, true},
 		{"k8s-run", CloudKubernetes, true},
+		{"k3s-cloudrun", CloudKubernetes, true},
+		{"kubernetes-cloudrun", CloudKubernetes, true},
 		{"  LAMBDA  ", CloudAWS, true}, // tolerant of case + padding
 		{"vm-compose", "", false},      // genuinely unknown
 		{"", "", false},
@@ -212,5 +214,19 @@ func TestTemplateKind_TypeWinsOverName(t *testing.T) {
 	}
 	if got := InferSources("app--staging", TemplateKind("gcp-gke-autopilot", "gke-ambient"), ""); len(got) != 2 || got[0].Ref != GCPResourceK8sContainer {
 		t.Errorf("sources = %+v", got)
+	}
+}
+
+func TestInferSources_K3sCloudrun(t *testing.T) {
+	for _, tpl := range []string{"k3s-cloudrun", "kubernetes-cloudrun"} {
+		got := InferSources("bunker-erp--staging", tpl, "")
+		if len(got) != 2 || got[0].Kind != KindK8sPodLogs || got[1].Kind != KindK8sMetrics {
+			t.Fatalf("%s: got %+v", tpl, got)
+		}
+		for _, s := range got {
+			if s.Ref != "bunker-erp" || s.Dims["selector"] != "simple-container-com/app-name=bunker-erp" {
+				t.Errorf("%s: handle %+v: the namespace and label value are the app name, without the env suffix", tpl, s)
+			}
+		}
 	}
 }
