@@ -393,7 +393,10 @@ func (p *observatoryPlugin) Schema(_ context.Context, _ *scpluginv1.SchemaReques
 		ComponentAllowedOverrides: map[string]*scpluginv1.StringList{
 			observatoryApi.ResourceType: {Values: []string{
 				// Template-side overlays.
-				"image", "env", "ingressRoutes", "imagePullSecretRef", "cloudExtras",
+				"image", "env", "secrets", "ingressRoutes", "imagePullSecretRef", "cloudExtras",
+				// Kubernetes workload shape (k3s-cloudrun / kubernetes-cloudrun).
+				"port", "replicas", "command", "args", "resources", "volumes",
+				"readinessProbe", "livenessProbe", "startupProbe", "imagePullPolicy",
 				// GCP cloudrun template block (maxInstances, env, roles,
 				// schedules, ...); see the defaults above.
 				"cloudrun",
@@ -439,6 +442,8 @@ func (p *observatoryPlugin) Schema(_ context.Context, _ *scpluginv1.SchemaReques
 				// allowed-top-level-keys; the key is read by the
 				// template plugin, not by this one.
 				"legacyResourceNames",
+				// Optional short-lived kubectl tunnel for ClusterIP-only registration.
+				"registrationKubeconfig",
 				// Deregister a consumer when its stack is destroyed
 				// (default true). Read at PreDestroy, so not provision-only.
 				"deregisterOnDestroy",
