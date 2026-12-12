@@ -243,6 +243,11 @@ func (p *Processor) buildRecord(ctx context.Context, stackName, templateType str
 		// redaction rules, so tightening those later cannot silently
 		// break health probing.
 		rec.EndpointURL = EndpointURLFromClientConfig(clientCfg)
+		// No public address declared: a Kubernetes consumer is still
+		// reachable from the observatory's own cluster.
+		if rec.EndpointURL == "" {
+			rec.EndpointURL = InClusterEndpoint(stackName, kind, ComposeIngressPort(ctx, clientCfg))
+		}
 		// The consumer knows where its own probe lives better than a
 		// fleet-wide default does. For a `cloud-compose` consumer this
 		// reads the compose file's ingress-container label, which is the

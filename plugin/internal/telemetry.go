@@ -253,3 +253,23 @@ func envOfStack(stack string) string {
 func awsResName(name, suffix string) string {
 	return strings.ReplaceAll(name+"-"+suffix, "--", "_")
 }
+
+// InClusterEndpoint is the address a Kubernetes consumer answers on from
+// inside its cluster: SC names the namespace and the Service after the
+// app (the same convention InferSources relies on), so
+// http://<app>.<app>.svc.cluster.local:<port>. The observatory service
+// runs in the same cluster, so this is probeable without any ingress or
+// DNS — which is what lets a k3s service with no `domain` still report
+// up/down instead of sitting at `unknown`.
+//
+// Returns "" unless the template is a Kubernetes one and the port is known.
+func InClusterEndpoint(stack, template string, port int) string {
+	if cloud, ok := CloudForTemplate(template); !ok || cloud != CloudKubernetes {
+		return ""
+	}
+	app := gkeNamespacePrefix(stack)
+	if app == "" || port <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", app, app, port)
+}

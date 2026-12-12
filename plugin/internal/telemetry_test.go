@@ -230,3 +230,22 @@ func TestInferSources_K3sCloudrun(t *testing.T) {
 		}
 	}
 }
+
+func TestInClusterEndpoint(t *testing.T) {
+	cases := []struct {
+		stack, template string
+		port            int
+		want            string
+	}{
+		{"bunker-smoke--staging", "k3s-cloudrun", 8080, "http://bunker-smoke.bunker-smoke.svc.cluster.local:8080"},
+		{"bunker-smoke", "kubernetes", 80, "http://bunker-smoke.bunker-smoke.svc.cluster.local:80"},
+		{"bunker-smoke--staging", "k3s-cloudrun", 0, ""},
+		{"svc--prod", "ecs-fargate", 8080, ""},
+		{"svc--prod", "", 8080, ""},
+	}
+	for _, c := range cases {
+		if got := InClusterEndpoint(c.stack, c.template, c.port); got != c.want {
+			t.Errorf("InClusterEndpoint(%q,%q,%d) = %q, want %q", c.stack, c.template, c.port, got, c.want)
+		}
+	}
+}

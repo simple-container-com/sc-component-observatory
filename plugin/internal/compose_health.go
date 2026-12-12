@@ -5,6 +5,7 @@ package observatory
 
 import (
 	"context"
+	"strconv"
 	"strings"
 
 	"github.com/compose-spec/compose-go/types"
@@ -144,4 +145,34 @@ func composeServiceHealthPath(svc types.ServiceConfig) string {
 		test = append(test, part)
 	}
 	return pathFromComposeTest(test)
+}
+
+// ComposeIngressPort reads the port a `cloud-compose` consumer's ingress
+// container listens on, the way SC's k8s converter does: the
+// `simple-container.com/ingress/port` label first, else the container's
+// single published port. Returns 0 when it cannot be told — the caller
+// then records no endpoint (`unknown`) instead of probing a guessed port.
+func ComposeIngressPort(ctx context.Context, cfg map[string]any) int {
+	file := findStringDeep(cfg, "dockerComposeFile")
+	if file == "" || !strings.HasPrefix(file, "/") {
+		return 0
+	}
+	composeCfg, err := compose.ReadDockerCompose(ctx, "", file)
+	if err != nil || composeCfg.Project == nil {
+		return 0
+	}
+	svc, ok := ingressService(composeCfg.Project.Services)
+	if !ok {
+		return 0
+	}
+	if v := strings.TrimSpace(svc.Labels[api.ComposeLabelIngressPort]); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 && n < 65536 {
+			return n
+		}
+		return 0
+	}
+	if len(svc.Ports) == 1 {
+		return int(svc.Ports[0].Target)
+	}
+	return 0
 }
