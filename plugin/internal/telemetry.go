@@ -26,6 +26,7 @@ const (
 	KindYCLogging         = "yc-logging"
 	KindYCMonitoring      = "yc-monitoring"
 	KindK8sPodLogs        = "k8s-pod-logs"
+	KindK8sMetrics        = "k8s-metrics"
 	KindGCPLogging        = "gcp-logging"
 	KindGCPMonitoring     = "gcp-monitoring"
 )
@@ -71,7 +72,7 @@ func CloudForTemplate(template string) (string, bool) {
 		return CloudYandex, true
 	case "cloudrun", "gcp-cloudrun", "gke-autopilot", "gcp-gke-autopilot":
 		return CloudGCP, true
-	case "kubernetes", "k8s-run", "kubernetes-cloudrun":
+	case "kubernetes", "k8s-run", "kubernetes-cloudrun", "k3s-cloudrun":
 		return CloudKubernetes, true
 	default:
 		return "", false
@@ -153,9 +154,24 @@ func InferSources(stack, template, region string) []TelemetrySource {
 		return nil
 
 	case CloudKubernetes:
-		// Namespace/selector conventions vary per operator, so a guess
-		// here would be wrong more often than right.
-		return nil
+		// SC puts each app in a namespace of the same name and labels it
+		// `simple-container-com/app-name=<app>` (checked on a live k3s
+		// cluster). The service re-derives this at read time and decides.
+		switch strings.ToLower(strings.TrimSpace(template)) {
+		case "k3s-cloudrun", "kubernetes-cloudrun":
+		default:
+			// A bare "kubernetes" template names no convention.
+			return nil
+		}
+		app := gkeNamespacePrefix(stack)
+		if app == "" {
+			return nil
+		}
+		sel := func() map[string]string { return map[string]string{"selector": "simple-container-com/app-name=" + app} }
+		return []TelemetrySource{
+			{Kind: KindK8sPodLogs, Ref: app, Dims: sel()},
+			{Kind: KindK8sMetrics, Ref: app, Dims: sel()},
+		}
 
 	case CloudGCP:
 		switch strings.ToLower(strings.TrimSpace(template)) {

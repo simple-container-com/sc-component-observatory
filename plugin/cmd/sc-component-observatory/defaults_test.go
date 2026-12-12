@@ -205,3 +205,50 @@ func TestComponentDefaults_TimeoutCoversTheSweep(t *testing.T) {
 		t.Fatalf("maxMemory = %#v, want 512", got)
 	}
 }
+
+func TestComponentDefaults_KubernetesOverlay(t *testing.T) {
+	byTemplate := decodeDefaults(t)[templateDefaultsKey].(map[string]any)
+	for _, tpl := range []string{"k3s-cloudrun", "kubernetes-cloudrun"} {
+		overlay, ok := byTemplate[tpl].(map[string]any)
+		if !ok {
+			t.Fatalf("no templateDefaults for %s", tpl)
+		}
+		for _, key := range []string{"maxMemory", "timeout", "storage", "metadata", "cloudrun"} {
+			if v, found := overlay[key]; !found || v != nil {
+				t.Errorf("%s: base key %q is not deleted: %#v", tpl, key, v)
+			}
+		}
+		extras := overlay["cloudExtras"].(map[string]any)
+		for _, key := range []string{"lambdaRoutingType", "lambdaSchedules", "awsRoles"} {
+			if v, found := extras[key]; !found || v != nil {
+				t.Errorf("%s: cloudExtras %q is not deleted: %#v", tpl, key, v)
+			}
+		}
+		env := overlay["env"].(map[string]any)
+		for _, key := range []string{"STORAGE_BUCKET", "STORAGE_REGION", "GOEMBEDB_S3_BUCKET"} {
+			if v, found := env[key]; !found || v != nil {
+				t.Errorf("%s: env %q is not deleted: %#v", tpl, key, v)
+			}
+		}
+		for key, want := range map[string]string{
+			"STORAGE_TYPE": "filesystem", "STORAGE_PATH": "/data/objects",
+			"GOEMBEDB_SQLITE_DIR": "/data/goembedb", "LOCAL_DEBUG": "true", "OBSERVATORY_TICK_INTERVAL": "5m",
+		} {
+			if got := env[key]; got != want {
+				t.Errorf("%s: env[%q] = %#v, want %q", tpl, key, got, want)
+			}
+		}
+		sa := overlay["serviceAccount"].(map[string]any)["rules"].([]any)
+		for _, r := range sa {
+			for _, verb := range r.(map[string]any)["verbs"].([]any) {
+				if verb != "get" && verb != "list" {
+					t.Errorf("%s: serviceAccount rule grants %v; the component only reads", tpl, verb)
+				}
+			}
+		}
+	}
+	vol := byTemplate["k3s-cloudrun"].(map[string]any)["volumes"].([]any)[0].(map[string]any)
+	if vol["mountPath"] != "/data" || vol["storageClassName"] != "local-path" {
+		t.Fatalf("k3s data volume = %#v", vol)
+	}
+}

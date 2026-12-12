@@ -142,6 +142,23 @@ func TestDeriveSources_UnknownTemplateDerivesNothing(t *testing.T) {
 	}
 }
 
+func TestDeriveSources_K3sCloudrun(t *testing.T) {
+	for _, tpl := range []string{"k3s-cloudrun", "kubernetes-cloudrun"} {
+		got := DeriveSources("bunker-erp--staging", tpl, "")
+		if len(got) != 2 || got[0].Kind != KindK8sPodLogs || got[1].Kind != KindK8sMetrics {
+			t.Fatalf("%s: got %+v", tpl, got)
+		}
+		for _, s := range got {
+			if s.Ref != "bunker-erp" || s.Dims["selector"] != K8sAppLabel+"=bunker-erp" {
+				t.Errorf("%s: %+v", tpl, s)
+			}
+		}
+	}
+	if got := normalizedCloud(ServiceRecord{TemplateType: "k3s-cloudrun"}); got != CloudKubernetes {
+		t.Errorf("normalizedCloud(k3s-cloudrun) = %q", got)
+	}
+}
+
 func TestDeriveSources_EmptyStackDerivesNothing(t *testing.T) {
 	if got := DeriveSources("  ", "lambda", ""); len(got) != 0 {
 		t.Errorf("derived %+v from a blank stack name", got)

@@ -26,7 +26,8 @@
 //	STORAGE_BUCKET                   bucket for s3 / gcs (gcs uses ADC)
 //	STORAGE_REGION                   region for s3          (default eu-central-1)
 //	STORAGE_PREFIX                   optional key namespace
-//	STORAGE_ENDPOINT_URL             S3-compatible gateway   (optional)
+//	STORAGE_ENDPOINT_URL             S3-compatible gateway   (optional); STORAGE_ENDPOINT,
+//	                                 the name sc-component-backup reads, is accepted too
 //	STORAGE_USE_PATH_STYLE           non-empty ⇒ path-style  (optional)
 //	STORAGE_PATH                     mount point for filesystem
 //	STORAGE_ACCESS_KEY / _SECRET_KEY optional; prefer the execution role
@@ -45,6 +46,8 @@
 //	TELEMETRY_AWS_ACCESS_KEY/_SECRET_KEY  cross-account only; normally absent,
 //	                                 because the execution role is granted
 //	                                 the log-read actions directly
+//	OBSERVATORY_TICK_INTERVAL        in-process healthcheck tick period, e.g. "5m"
+//	                                 (unset = off; the Kubernetes templates set it)
 //	LOGS_DEFAULT_WINDOW_MINUTES      lookback when the caller names none (15)
 //	LOGS_MAX_WINDOW_HOURS            widest window accepted; wider is REFUSED (48)
 //	LOGS_PAGE_LIMIT / _MAX_PAGE_LIMIT  events per page (200 / 500)
@@ -79,6 +82,7 @@ import (
 	"github.com/simple-container-com/sc-component-observatory/service/internal/telemetry"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/telemetry/awsprov"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/telemetry/gcpprov"
+	"github.com/simple-container-com/sc-component-observatory/service/internal/telemetry/k8sprov"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/ui"
 )
 
@@ -388,6 +392,17 @@ func run() error {
 	// context.Background(), NOT the startup ctx: that one carries a 30s
 	// timeout to bound secret resolution and store construction, and
 	// handing it to the server would kill the process 30s after boot.
+	tickEvery, terr := api.TickIntervalFromEnv(os.Getenv)
+	if terr != nil {
+		return fmt.Errorf("OBSERVATORY_TICK_INTERVAL: %w", terr)
+	}
+	if tickEvery > 0 {
+		// Same handler, same checks as the external route; the ticker presents the
+		// scheduler principal. Stops with the process: the signal context below
+		// is not available here, so it lives until exit like the server does.
+		go api.RunHealthTicker(context.Background(), tickEvery, http.HandlerFunc(healthCfg.Tick))
+	}
+
 	svc, err := sdkservice.New(context.Background(), sdkservice.WithVanillaHandler(withRequestLog(mux)))
 	if err != nil {
 		return fmt.Errorf("sdkservice init: %w", err)
@@ -466,7 +481,32 @@ func buildProviders(ctx context.Context) telemetry.Set {
 			set[registry.CloudGCP] = gcpProv
 		}
 	}
+
+	// In a pod, read the cluster it runs in. Outside one this is a debug line,
+	// not a warning: most deployments are not on Kubernetes.
+	if inCluster() {
+		k8sProv, err := k8sprov.New()
+		if err != nil {
+			slog.Warn("Kubernetes telemetry provider unavailable", "err", err)
+		} else {
+			set[registry.CloudKubernetes] = k8sProv
+		}
+	}
 	return set
+}
+
+// inCluster reports a Kubernetes pod; the kubelet sets this for every one.
+func inCluster() bool { return os.Getenv("KUBERNETES_SERVICE_HOST") != "" }
+
+// storageEndpoint is the S3-compatible endpoint override. The observatory's own
+// name is STORAGE_ENDPOINT_URL; sc-component-backup reads STORAGE_ENDPOINT, and a
+// server.yaml or shared secret written for one should not silently do nothing
+// for the other.
+func storageEndpoint(getenv func(string) string) string {
+	if v := getenv("STORAGE_ENDPOINT_URL"); v != "" {
+		return v
+	}
+	return getenv("STORAGE_ENDPOINT")
 }
 
 // gcpProviderConfig says whether this deployment runs on GCP (the
@@ -493,7 +533,7 @@ func buildObjectStore(ctx context.Context) (storage.Store, string, error) {
 		st, err := storage.NewS3Store(ctx, storage.S3Config{
 			Bucket:       bucket,
 			Region:       region,
-			EndpointURL:  os.Getenv("STORAGE_ENDPOINT_URL"),
+			EndpointURL:  storageEndpoint(os.Getenv),
 			AccessKey:    os.Getenv("STORAGE_ACCESS_KEY"),
 			SecretKey:    os.Getenv("STORAGE_SECRET_KEY"),
 			UsePathStyle: os.Getenv("STORAGE_USE_PATH_STYLE") != "",
