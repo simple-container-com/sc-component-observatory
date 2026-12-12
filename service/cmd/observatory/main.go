@@ -77,6 +77,7 @@ import (
 
 	"github.com/simple-container-com/sc-component-observatory/service/internal/api"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/health"
+	"github.com/simple-container-com/sc-component-observatory/service/internal/notify"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/registry"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/storage"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/telemetry"
@@ -309,7 +310,17 @@ func run() error {
 	// other mutating route: on Lambda the EventBridge rule carries a
 	// bearer token, the same shape sc-component-backup uses for its
 	// own scheduler tick.
+	notifyURL, notifyToken := notify.FromEnv(os.Getenv)
+	notifyToken, err = resolveAWSSecretARN(ctx, "NOTIFY_TOKEN", notifyToken)
+	if err != nil {
+		return fmt.Errorf("resolve NOTIFY_TOKEN: %w", err)
+	}
+	notifier, err := notify.New(notify.Config{BaseURL: notifyURL, Token: notifyToken})
+	if err != nil {
+		return fmt.Errorf("notifier wiring: %w", err)
+	}
 	healthCfg := &api.HealthConfig{
+		Notifier:    notifier,
 		Registry:    reg,
 		Prober:      health.NewHTTPProber(time.Duration(envInt("HEALTHCHECK_TIMEOUT_SECONDS", 5)) * time.Second),
 		DefaultPath: envOr("HEALTHCHECK_PATH", "/healthz"),

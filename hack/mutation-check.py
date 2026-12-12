@@ -119,6 +119,21 @@ MUTATIONS = [
      '"version": "",',
      "TestBinaryReportsItsBuildOnHealthzAndSession", 1),
 
+    # ---------------------------------------------------------------- notify
+    # A down service that stays down must page ONCE. Without the edge
+    # check every 5-minute tick re-announces the same outage.
+    ("notify", "down announced on every sweep, not only the edge", "service/internal/notify/transitions.go", "service/internal/api",
+     "case now == registry.HealthDown && before != registry.HealthDown:",
+     "case now == registry.HealthDown:",
+     "TestTick_PublishesOnlyTheDownEdge", 1),
+
+    # A notifier URL with no token fails the deploy; otherwise every event
+    # would 401 at the moment it mattered.
+    ("notify", "url without token starts anyway", "service/internal/notify/notify.go", "service/internal/notify",
+     "\tif token == \"\" {\n\t\treturn nil, fmt.Errorf(\"notifier URL is set",
+     "\tif false {\n\t\treturn nil, fmt.Errorf(\"notifier URL is set",
+     "TestNew_Outcomes", 1),
+
     # ------------------------------------------------------------------ auth
     # The operator gate on the dashboard's read routes. Validity alone
     # is not enough and this is not theoretical: EVERY consumer stack's

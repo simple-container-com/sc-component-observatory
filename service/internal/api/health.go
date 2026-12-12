@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/simple-container-com/sc-component-observatory/service/internal/health"
+	"github.com/simple-container-com/sc-component-observatory/service/internal/notify"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/registry"
 )
 
@@ -45,6 +46,42 @@ type HealthConfig struct {
 	//
 	// See `forge/docs/roadmap/items/go-embedb-snapshot-ticker-starves-on-lambda.md`.
 	ReplicationTick func(context.Context) error
+
+	// Notifier receives one event per service whose health crossed the
+	// down line during a sweep. Nil means notifications are off.
+	Notifier notify.Publisher
+}
+
+// previousStatuses is each stack's summarized health BEFORE a sweep, the
+// baseline the transition edges are measured against. A read failure
+// yields an empty baseline for that stack, which can only over-announce a
+// down (never miss one) — and the event id dedupes at the notifier.
+func (c *HealthConfig) previousStatuses(ctx context.Context) map[string]string {
+	prev := map[string]string{}
+	recs, err := c.Registry.List(ctx)
+	if err != nil {
+		return prev
+	}
+	for _, rec := range recs {
+		latest, err := c.Registry.LatestHealth(ctx, rec.Stack)
+		if err != nil {
+			continue
+		}
+		status, _ := summarizeHealth(latest)
+		prev[rec.Stack] = status
+	}
+	return prev
+}
+
+// publishTransitions announces down/recovered edges. Errors are logged,
+// never returned: a slow notifier must not fail the sweep that already
+// recorded the health picture.
+func (c *HealthConfig) publishTransitions(ctx context.Context, prev map[string]string, results []registry.HealthResult) {
+	for _, ev := range notify.Transitions(prev, results) {
+		if err := c.Notifier.Publish(ctx, ev); err != nil {
+			slog.Error("publish health transition", "err", err, "stack", ev.Subject, "kind", ev.Kind)
+		}
+	}
 }
 
 func (c *HealthConfig) now() time.Time {
@@ -110,6 +147,12 @@ func (c *HealthConfig) Tick(w http.ResponseWriter, r *http.Request) {
 		prober = health.NewHTTPProber(5 * time.Second)
 	}
 
+	notifying := c.Notifier != nil && c.Notifier.Enabled()
+	var prev map[string]string
+	if notifying {
+		prev = c.previousStatuses(r.Context())
+	}
+
 	results, err := health.Sweep(r.Context(), c.Registry, prober, health.SweepConfig{
 		DefaultPath: c.DefaultPath,
 		Now:         c.now,
@@ -118,6 +161,10 @@ func (c *HealthConfig) Tick(w http.ResponseWriter, r *http.Request) {
 		slog.Error("healthcheck sweep failed", "err", err)
 		writeErr(w, http.StatusInternalServerError, "sweep failed: "+err.Error())
 		return
+	}
+
+	if notifying {
+		c.publishTransitions(r.Context(), prev, results)
 	}
 
 	// Prune on the same tick. Keeps retention from needing its own
