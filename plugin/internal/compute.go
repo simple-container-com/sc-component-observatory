@@ -165,27 +165,27 @@ func (p *Processor) Process(ctx *sdk.Context, _ api.Stack, input api.ResourceInp
 		return nil, errors.Wrap(err, "mint registration JWT")
 	}
 
-	if err := p.pushRegister(ctx.Context(), serviceURL, token, rec); err != nil {
-		// NON-FATAL, deliberately. A dashboard being unreachable must
-		// not fail an unrelated service's deploy — observability is
-		// additive. The warning lands in the deploy log, and the
-		// service simply does not appear (or keeps its previous
-		// record) until the next deploy.
-		//
-		// This is the opposite call from sc-component-backup, which
-		// hard-fails: there, a skipped registration means a database
-		// stops being backed up. Same mechanism, different stakes.
+	registrationURL, closeTunnel, tunnelErr := registrationURLForCompute(ctx.Context(), configRaw(input), serviceURL)
+	if tunnelErr != nil {
 		if p.cfg.Progress != nil {
-			p.cfg.Progress.Warn("compute-process", fmt.Sprintf(
-				"component %q: registration to %s failed after %d attempts (%v) — the deploy continues; this service will be missing from the dashboard until its next deploy",
-				resName, serviceURL, maxAttempts, err,
+			p.cfg.Progress.Warn("compute-process", fmt.Sprintf("component %q: registration tunnel could not be opened (%v) — the deploy continues", resName, tunnelErr))
+		}
+	} else {
+		defer closeTunnel()
+		if err := p.pushRegister(ctx.Context(), registrationURL, token, rec); err != nil {
+			// A dashboard outage must not fail an unrelated service deploy.
+			if p.cfg.Progress != nil {
+				p.cfg.Progress.Warn("compute-process", fmt.Sprintf(
+					"component %q: registration to %s failed after %d attempts (%v) — the deploy continues; this service will be missing from the dashboard until its next deploy",
+					resName, serviceURL, maxAttempts, err,
+				))
+			}
+		} else if p.cfg.Progress != nil {
+			p.cfg.Progress.Info("compute-process", fmt.Sprintf(
+				"registered %q at %s (cloud=%s template=%s type=%s version=%s sources=%d inferred=%v)",
+				stackName, serviceURL, rec.Cloud, rec.Template, rec.TemplateType, rec.Version, len(rec.Sources), rec.Inferred,
 			))
 		}
-	} else if p.cfg.Progress != nil {
-		p.cfg.Progress.Info("compute-process", fmt.Sprintf(
-			"registered %q at %s (cloud=%s template=%s type=%s version=%s sources=%d inferred=%v)",
-			stackName, serviceURL, rec.Cloud, rec.Template, rec.TemplateType, rec.Version, len(rec.Sources), rec.Inferred,
-		))
 	}
 
 	collector.AddEnvVariableIfNotExist(agentURLVar, serviceURL, resType, resName, stackName)
