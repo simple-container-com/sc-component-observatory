@@ -47,6 +47,9 @@
 //	                                 because the execution role is granted
 //	                                 the log-read actions directly
 //	OBSERVATORY_TICK_INTERVAL        in-process healthcheck tick period, e.g. "5m"
+//	OBSERVATORY_PG_WATCH_INTERVAL    Patroni/Postgres watcher period, e.g. "1m"; off
+//	                                 unless set. In-cluster only: it lists Spilo pods
+//	                                 and reads Patroni REST on port 8008.
 //	                                 (unset = off; the Kubernetes templates set it)
 //	LOGS_DEFAULT_WINDOW_MINUTES      lookback when the caller names none (15)
 //	LOGS_MAX_WINDOW_HOURS            widest window accepted; wider is REFUSED (48)
@@ -78,6 +81,7 @@ import (
 	"github.com/simple-container-com/sc-component-observatory/service/internal/api"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/health"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/notify"
+	"github.com/simple-container-com/sc-component-observatory/service/internal/pgwatch"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/registry"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/storage"
 	"github.com/simple-container-com/sc-component-observatory/service/internal/telemetry"
@@ -403,6 +407,22 @@ func run() error {
 	// context.Background(), NOT the startup ctx: that one carries a 30s
 	// timeout to bound secret resolution and store construction, and
 	// handing it to the server would kill the process 30s after boot.
+	pgEvery, perr := pgwatch.IntervalFromEnv(os.Getenv)
+	if perr != nil {
+		return fmt.Errorf("OBSERVATORY_PG_WATCH_INTERVAL: %w", perr)
+	}
+	if pgEvery > 0 {
+		// A watcher that cannot start (not in a cluster, no ServiceAccount)
+		// must not take the dashboard down: say so and carry on.
+		if pods, perr := pgwatch.NewInClusterPods(); perr != nil {
+			slog.Warn("postgres watcher disabled", "err", perr)
+		} else {
+			pgw := pgwatch.New(pods, pgwatch.NewHTTPPatroni(3*time.Second), notifier)
+			mux.Handle("GET /api/v1/databases", auth(pgw.Handler()))
+			go pgw.Run(context.Background(), pgEvery)
+		}
+	}
+
 	tickEvery, terr := api.TickIntervalFromEnv(os.Getenv)
 	if terr != nil {
 		return fmt.Errorf("OBSERVATORY_TICK_INTERVAL: %w", terr)
