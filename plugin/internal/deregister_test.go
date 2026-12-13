@@ -6,8 +6,12 @@ package observatory
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -208,5 +212,67 @@ func TestPreDestroy_NoProjectNameOmitsProjectClaim(t *testing.T) {
 	}
 	if got[0].hasProject {
 		t.Errorf("token carries project=%q without a project_name on the header, want no project claim", got[0].project)
+	}
+}
+
+// TestHelperKubectl is the fake `kubectl port-forward`: it forwards the local
+// port in its last argument to $FAKE_KUBECTL_TARGET until it is killed.
+func TestHelperKubectl(t *testing.T) {
+	target := os.Getenv("FAKE_KUBECTL_TARGET")
+	if target == "" {
+		t.Skip("helper process")
+	}
+	ports := strings.Split(os.Args[len(os.Args)-1], ":")
+	ln, err := net.Listen("tcp", "127.0.0.1:"+ports[0])
+	if err != nil {
+		os.Exit(1)
+	}
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			os.Exit(0)
+		}
+		go func() {
+			up, err := net.Dial("tcp", target)
+			if err != nil {
+				c.Close()
+				return
+			}
+			go func() { _, _ = io.Copy(up, c); up.Close() }()
+			_, _ = io.Copy(c, up)
+			c.Close()
+		}()
+	}
+}
+
+// A consumer destroy runs on the SC host, which cannot resolve the component's
+// cluster-local URL; with registrationKubeconfig set the DELETE must go
+// through the same tunnel ComputeProcess used to register.
+func TestPreDestroy_DeregistersThroughRegistrationTunnel(t *testing.T) {
+	srv, calls := deregServer(t, http.StatusOK, 0)
+	bin := t.TempDir() + "/kubectl"
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nexec " + self + " -test.run=TestHelperKubectl -- \"$@\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(bin)+":"+os.Getenv("PATH"))
+	t.Setenv("FAKE_KUBECTL_TARGET", strings.TrimPrefix(srv.URL, "http://"))
+
+	u := usedResource("my-comp", "http://my-comp.ns.svc.cluster.local:8080", map[string]any{
+		registrationKubeconfigField: "apiVersion: v1",
+	})
+	pub := scPlugin.NewPublisher(0)
+	if err := preDestroy(t.Context(), pub, destroyReq(false, u)); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls(); len(got) != 1 || got[0].path != "/api/v1/services/app--prod" {
+		t.Fatalf("calls = %+v, want one DELETE through the tunnel", got)
+	}
+	if w := drain(pub, scpluginv1.LogSeverity_LOG_SEVERITY_WARN); len(w) != 0 {
+		t.Errorf("unexpected warnings: %v", w)
 	}
 }

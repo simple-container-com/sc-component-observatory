@@ -127,9 +127,16 @@ func deregisterOne(ctx context.Context, stack, project string, u *scpluginv1.Pre
 	if err != nil {
 		return 0, errors.Wrap(err, "mint the deregistration JWT")
 	}
+	// Like ComputeProcess, PreDestroy runs on the SC host, which cannot resolve
+	// a *.svc.cluster.local URL: without the tunnel the tenant stays registered.
+	reachURL, closeTunnel, err := registrationURLForCompute(ctx, raw, serviceURL)
+	if err != nil {
+		return 0, errors.Wrap(err, "open the deregistration tunnel")
+	}
+	defer closeTunnel()
 	reqCtx, cancel := context.WithTimeout(ctx, deregisterTimeout)
 	defer cancel()
-	target := strings.TrimRight(serviceURL, "/") + deregisterPath + url.PathEscape(stack)
+	target := strings.TrimRight(reachURL, "/") + deregisterPath + url.PathEscape(stack)
 	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodDelete, target, nil)
 	if err != nil {
 		return 0, err
