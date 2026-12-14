@@ -338,3 +338,32 @@ export interface LogsQuery {
   limit?: number;
   cursor?: string;
 }
+
+/** One Patroni member, as served by GET /api/v1/databases. */
+export interface DatabaseMember {
+  name: string;
+  role: string;
+  state: string;
+  timeline: number;
+  /** Replication lag in bytes; -1 when Patroni does not know it. */
+  lag_bytes: number;
+}
+
+export interface Database {
+  namespace: string;
+  cluster: string;
+  reachable: boolean;
+  leader?: string;
+  timeline?: number;
+  members: DatabaseMember[];
+  problems: string[];
+  healthy: boolean;
+}
+
+export interface DatabasesResponse {
+  databases: Database[];
+  /** Absent until the first sweep has finished. */
+  sweptAt?: string;
+  /** Set when the last sweep could not list pods. */
+  error?: string;
+}
