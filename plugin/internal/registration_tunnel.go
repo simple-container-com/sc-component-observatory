@@ -22,6 +22,14 @@ import (
 // tenant-registration POST cannot resolve *.svc.cluster.local there.
 const registrationKubeconfigField = "registrationKubeconfig"
 
+// The tunnel is retried because one stalled kubectl port-forward (a single lost
+// connection to the API server) used to fail the whole deploy.
+var (
+	tunnelAttempts     = 3
+	tunnelReadyTimeout = 10 * time.Second
+	tunnelRetryPause   = 500 * time.Millisecond
+)
+
 // registrationURLForCompute returns the URL ComputeProcess should use for its
 // tenant-registration POST. A cluster-local URL plus registrationKubeconfig
 // gets a short-lived localhost tunnel; the URL injected into consumers stays
@@ -91,6 +99,31 @@ func forwardClusterService(ctx context.Context, kubeconfig string, target cluste
 		return "", nil, err
 	}
 
+	var lastErr error
+	for attempt := 1; attempt <= tunnelAttempts; attempt++ {
+		address, cleanup, err := startTunnel(ctx, path, target)
+		if err == nil {
+			return "http://" + address, cleanup, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			break
+		}
+		if attempt < tunnelAttempts {
+			select {
+			case <-ctx.Done():
+			case <-time.After(tunnelRetryPause):
+			}
+		}
+	}
+	return "", nil, fmt.Errorf("registration tunnel failed after %d attempts: %w", tunnelAttempts, lastErr)
+}
+
+// startTunnel starts one kubectl port-forward and waits until its local port
+// accepts connections. A fresh process per attempt matters: when the first API
+// request of a port-forward is lost (a dropped SYN to the API server), kubectl
+// stalls on it, and waiting longer on that same process does not help.
+func startTunnel(ctx context.Context, kubeconfigPath string, target clusterServiceTarget) (string, func(), error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return "", nil, err
@@ -101,7 +134,7 @@ func forwardClusterService(ctx context.Context, kubeconfig string, target cluste
 	}
 
 	tunnelCtx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(tunnelCtx, "kubectl", "--kubeconfig", path,
+	cmd := exec.CommandContext(tunnelCtx, "kubectl", "--kubeconfig", kubeconfigPath,
 		"--namespace", target.namespace, "port-forward", "--address", "127.0.0.1",
 		"service/"+target.service, fmt.Sprintf("%d:%d", localPort, target.port))
 	var output bytes.Buffer
@@ -122,7 +155,7 @@ func forwardClusterService(ctx context.Context, kubeconfig string, target cluste
 	}
 
 	address := fmt.Sprintf("127.0.0.1:%d", localPort)
-	deadline := time.NewTimer(10 * time.Second)
+	deadline := time.NewTimer(tunnelReadyTimeout)
 	defer deadline.Stop()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
@@ -136,12 +169,12 @@ func forwardClusterService(ctx context.Context, kubeconfig string, target cluste
 			return "", nil, ctx.Err()
 		case <-deadline.C:
 			cleanup()
-			return "", nil, fmt.Errorf("registration tunnel was not ready within 10s: %s", strings.TrimSpace(output.String()))
+			return "", nil, fmt.Errorf("registration tunnel was not ready within %s: %s", tunnelReadyTimeout, strings.TrimSpace(output.String()))
 		case <-ticker.C:
 			conn, dialErr := net.DialTimeout("tcp", address, 200*time.Millisecond)
 			if dialErr == nil {
 				conn.Close()
-				return "http://" + address, cleanup, nil
+				return address, cleanup, nil
 			}
 		}
 	}

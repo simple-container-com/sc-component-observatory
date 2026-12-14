@@ -5,8 +5,14 @@ package observatory
 
 import (
 	"context"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRegistrationURLForComputeWithoutKubeconfig(t *testing.T) {
@@ -43,5 +49,126 @@ func TestRegistrationTunnelRequiresClusterLocalURL(t *testing.T) {
 	}, "https://backup.example.com")
 	if err == nil || !strings.Contains(err.Error(), "http service URL") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// TestMain lets the test binary double as a fake kubectl (see fakeKubectl).
+func TestMain(m *testing.M) {
+	if os.Getenv("FAKE_KUBECTL") == "1" {
+		fakeKubectlMain()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+// fakeKubectlMain emulates `kubectl port-forward ... LOCAL:REMOTE`. The first
+// FAKE_KUBECTL_STALL invocations hang without listening, like a port-forward
+// whose first API request was lost; later ones listen on LOCAL.
+func fakeKubectlMain() {
+	counter := os.Getenv("FAKE_KUBECTL_COUNTER")
+	prev, _ := os.ReadFile(counter)
+	n := len(prev) + 1
+	_ = os.WriteFile(counter, append(prev, 'x'), 0o600)
+	stall, _ := strconv.Atoi(os.Getenv("FAKE_KUBECTL_STALL"))
+	if n <= stall {
+		time.Sleep(time.Minute)
+		return
+	}
+	local := strings.SplitN(os.Args[len(os.Args)-1], ":", 2)[0]
+	ln, err := net.Listen("tcp", "127.0.0.1:"+local)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		c.Close()
+	}
+}
+
+// useFakeKubectl puts a kubectl on PATH that re-executes this test binary.
+// stall is how many leading invocations hang; it returns the invocation count.
+func useFakeKubectl(t *testing.T, stall int) func() int {
+	t.Helper()
+	dir := t.TempDir()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nexec " + self + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "kubectl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	counter := filepath.Join(dir, "count")
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE_KUBECTL", "1")
+	t.Setenv("FAKE_KUBECTL_COUNTER", counter)
+	t.Setenv("FAKE_KUBECTL_STALL", strconv.Itoa(stall))
+	return func() int {
+		b, _ := os.ReadFile(counter)
+		return len(b)
+	}
+}
+
+func shortenTunnelTimings(t *testing.T) {
+	t.Helper()
+	oldTimeout, oldPause := tunnelReadyTimeout, tunnelRetryPause
+	tunnelReadyTimeout, tunnelRetryPause = 1500*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { tunnelReadyTimeout, tunnelRetryPause = oldTimeout, oldPause })
+}
+
+func TestForwardClusterServiceRetriesAStalledTunnel(t *testing.T) {
+	shortenTunnelTimings(t)
+	invocations := useFakeKubectl(t, 2)
+	target := clusterServiceTarget{namespace: "ns", service: "backup", port: 8080}
+
+	got, cleanup, err := forwardClusterService(context.Background(), "apiVersion: v1", target)
+	if err != nil {
+		t.Fatalf("expected the third attempt to succeed: %v", err)
+	}
+	defer cleanup()
+	if !strings.HasPrefix(got, "http://127.0.0.1:") {
+		t.Fatalf("got %q", got)
+	}
+	if n := invocations(); n != 3 {
+		t.Fatalf("kubectl started %d times, want 3", n)
+	}
+}
+
+func TestForwardClusterServiceGivesUpAfterAllAttempts(t *testing.T) {
+	shortenTunnelTimings(t)
+	invocations := useFakeKubectl(t, 100)
+	target := clusterServiceTarget{namespace: "ns", service: "backup", port: 8080}
+
+	_, _, err := forwardClusterService(context.Background(), "apiVersion: v1", target)
+	if err == nil || !strings.Contains(err.Error(), "failed after 3 attempts") || !strings.Contains(err.Error(), "not ready within") {
+		t.Fatalf("got %v", err)
+	}
+	if n := invocations(); n != tunnelAttempts {
+		t.Fatalf("kubectl started %d times, want %d", n, tunnelAttempts)
+	}
+}
+
+func TestForwardClusterServiceStopsRetryingWhenContextIsCancelled(t *testing.T) {
+	shortenTunnelTimings(t)
+	invocations := useFakeKubectl(t, 100)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for invocations() < 1 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		cancel()
+	}()
+
+	_, _, err := forwardClusterService(ctx, "apiVersion: v1", clusterServiceTarget{namespace: "ns", service: "backup", port: 8080})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if n := invocations(); n != 1 {
+		t.Fatalf("kubectl started %d times after cancel, want 1", n)
 	}
 }
