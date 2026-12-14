@@ -1,4 +1,5 @@
 import type {
+  DatabasesResponse,
   DeploysResponse,
   LogsQuery,
   LogsResponse,
@@ -52,6 +53,7 @@ export const api = {
   login: (password: string) => request<null>("POST", "/api/v1/login", { password }),
   logout: () => request<null>("POST", "/api/v1/logout"),
   services: () => request<ServicesResponse>("GET", "/api/v1/services"),
+  databases: () => request<DatabasesResponse>("GET", "/api/v1/databases"),
   service: (stack: string) =>
     request<ServiceDetail>("GET", `/api/v1/services/${encodeURIComponent(stack)}`),
   /**

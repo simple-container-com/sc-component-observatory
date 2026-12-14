@@ -4,6 +4,7 @@ import { Telescope, LogOut } from "lucide-react";
 import { api, describeError } from "@/api/client";
 import { ErrorBox, Spinner } from "@/components/bits";
 import { LoginPage } from "@/pages/LoginPage";
+import { DatabasesPage } from "@/pages/DatabasesPage";
 import { ServicesPage } from "@/pages/ServicesPage";
 import { ServiceDetailPage } from "@/pages/ServiceDetailPage";
 
@@ -36,6 +37,7 @@ export function App() {
             Observatory
           </Link>
           <span className="text-xs text-faint">deploys · health · telemetry</span>
+          <Link to="/databases" className="ml-4 text-sm text-muted hover:text-fg">Databases</Link>
           <button
             className="btn ml-auto inline-flex items-center gap-1.5"
             onClick={() => logout.mutate()}
@@ -48,6 +50,7 @@ export function App() {
       <main className="mx-auto max-w-6xl px-4 py-6">
         <Routes>
           <Route path="/" element={<ServicesPage />} />
+          <Route path="/databases" element={<DatabasesPage />} />
           <Route path="/services/:stack" element={<ServiceDetailPage />} />
           {/* Unknown paths go home rather than rendering blank. */}
           <Route path="*" element={<Navigate to="/" replace />} />
