@@ -36,7 +36,9 @@ var (
 // the original in-cluster service URL.
 func registrationURLForCompute(ctx context.Context, raw map[string]any, serviceURL string) (string, func(), error) {
 	kubeconfig, _ := raw[registrationKubeconfigField].(string)
-	if strings.TrimSpace(kubeconfig) == "" {
+	if strings.TrimSpace(kubeconfig) == "" || isPublicURL(serviceURL) {
+		// A public ingress URL is reachable from the SC host as it is; only a
+		// cluster-local one needs the port-forward.
 		return serviceURL, func() {}, nil
 	}
 	target, err := parseClusterServiceURL(serviceURL)
@@ -50,6 +52,16 @@ type clusterServiceTarget struct {
 	namespace string
 	service   string
 	port      int
+}
+
+// isPublicURL reports whether raw names a host outside the cluster's service
+// DNS. A URL that does not parse is not public, so it still reports an error.
+func isPublicURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	return !strings.HasSuffix(strings.TrimSuffix(u.Hostname(), "."), ".svc.cluster.local")
 }
 
 func parseClusterServiceURL(raw string) (clusterServiceTarget, error) {
