@@ -43,10 +43,23 @@ func TestParseClusterServiceURL(t *testing.T) {
 	}
 }
 
-func TestRegistrationTunnelRequiresClusterLocalURL(t *testing.T) {
+// A component with both ingress.hostname and registrationKubeconfig resolves to
+// the public URL, which must be used directly rather than skipping registration.
+func TestRegistrationURLForComputePublicURLSkipsTunnel(t *testing.T) {
+	raw := map[string]any{registrationKubeconfigField: "apiVersion: v1"}
+	for _, serviceURL := range []string{"https://monitor.example.com", "http://monitor.example.com:8080"} {
+		got, cleanup, err := registrationURLForCompute(context.Background(), raw, serviceURL)
+		if err != nil || got != serviceURL {
+			t.Fatalf("got %q, %v", got, err)
+		}
+		cleanup()
+	}
+}
+
+func TestRegistrationTunnelRejectsHTTPSClusterURL(t *testing.T) {
 	_, _, err := registrationURLForCompute(context.Background(), map[string]any{
 		registrationKubeconfigField: "apiVersion: v1",
-	}, "https://backup.example.com")
+	}, "https://backup.ns.svc.cluster.local:8443")
 	if err == nil || !strings.Contains(err.Error(), "http service URL") {
 		t.Fatalf("got %v", err)
 	}
