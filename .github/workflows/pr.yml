@@ -44,23 +44,24 @@ jobs:
       # needs a read credential — the replace is resolved while loading the
       # module graph, long before any build tag or env var is consulted.
       #
-      # Decrypted from this repo's own SC registry with the single
-      # org-level SC_CONFIG. A pull request from a FORK gets no secret and
-      # fails loudly on the `test -s` below, which is the right direction:
-      # these are private repos and every PR is branch-based.
-      - uses: simple-container-com/actions/install-sc@main
-      - name: Reveal the go-embedb deploy key
+      # The key comes from the GO_EMBEDB_DEPLOY_KEY repository secret: a
+      # read-only deploy key for that one module and nothing else, so this
+      # job holds no credential beyond what it needs. A pull request from a
+      # FORK gets no secret and fails loudly on the `test -s` below, which
+      # is the right direction.
+      - name: Write the go-embedb deploy key
         env:
-          SIMPLE_CONTAINER_CONFIG: ${{ secrets.SC_CONFIG }}
+          GO_EMBEDB_DEPLOY_KEY: ${{ secrets.GO_EMBEDB_DEPLOY_KEY }}
         run: |
           set -euo pipefail
-          sc secrets reveal --force
+          mkdir -p .sc/deploy-keys
+          # 0600 from the start. ssh refuses a world-readable private key
+          # outright ("bad permissions") and then reports the fetch as
+          # `Permission denied (publickey)`, which reads like the wrong key
+          # rather than the wrong mode.
+          umask 077
+          printf '%s\n' "$GO_EMBEDB_DEPLOY_KEY" > .sc/deploy-keys/go-embedb.pem
           test -s .sc/deploy-keys/go-embedb.pem
-          # `sc secrets reveal` writes 0644. ssh refuses a world-readable
-          # private key outright ("bad permissions") and then reports the
-          # fetch as `Permission denied (publickey)`, which reads like the
-          # wrong key rather than the wrong mode.
-          chmod 600 .sc/deploy-keys/go-embedb.pem
 
       - uses: actions/setup-go@v5
         with:
@@ -105,7 +106,8 @@ jobs:
       # checkout) and its only other simple-container dependency is the
       # public `simple-container-com/api`. If a private dep is ever added
       # here, this job starts failing in `go mod download` and the fix is
-      # to copy the reveal + GOPRIVATE block from the service job above.
+      # to copy the deploy-key + GOPRIVATE block from the service job
+      # above.
       - name: Test
         working-directory: plugin
         run: |
@@ -127,19 +129,23 @@ jobs:
       - uses: actions/checkout@v4
 
       # service/go.mod routes github.com/FerretDB/FerretDB to the PRIVATE
-      # go-embedb fork, so the service module needs the deploy-key reveal
-      # for `go mod download` to resolve. The harness runs tests in both
+      # go-embedb fork, so the service module needs the deploy key for
+      # `go mod download` to resolve. The harness runs tests in both
       # modules; plugin/ has no private dep, but the service half does
       # and this one credential path covers both runs.
-      - uses: simple-container-com/actions/install-sc@main
-      - name: Reveal the go-embedb deploy key
+      - name: Write the go-embedb deploy key
         env:
-          SIMPLE_CONTAINER_CONFIG: ${{ secrets.SC_CONFIG }}
+          GO_EMBEDB_DEPLOY_KEY: ${{ secrets.GO_EMBEDB_DEPLOY_KEY }}
         run: |
           set -euo pipefail
-          sc secrets reveal --force
+          mkdir -p .sc/deploy-keys
+          # 0600 from the start. ssh refuses a world-readable private key
+          # outright ("bad permissions") and then reports the fetch as
+          # `Permission denied (publickey)`, which reads like the wrong key
+          # rather than the wrong mode.
+          umask 077
+          printf '%s\n' "$GO_EMBEDB_DEPLOY_KEY" > .sc/deploy-keys/go-embedb.pem
           test -s .sc/deploy-keys/go-embedb.pem
-          chmod 600 .sc/deploy-keys/go-embedb.pem
 
       - uses: actions/setup-go@v5
         with:
@@ -183,19 +189,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: simple-container-com/actions/install-sc@main
-      - name: Reveal the go-embedb deploy key
+      - name: Write the go-embedb deploy key
         env:
-          SIMPLE_CONTAINER_CONFIG: ${{ secrets.SC_CONFIG }}
+          GO_EMBEDB_DEPLOY_KEY: ${{ secrets.GO_EMBEDB_DEPLOY_KEY }}
         run: |
           set -euo pipefail
-          sc secrets reveal --force
+          mkdir -p .sc/deploy-keys
+          # 0600 from the start. ssh refuses a world-readable private key
+          # outright ("bad permissions") and then reports the fetch as
+          # `Permission denied (publickey)`, which reads like the wrong key
+          # rather than the wrong mode.
+          umask 077
+          printf '%s\n' "$GO_EMBEDB_DEPLOY_KEY" > .sc/deploy-keys/go-embedb.pem
           test -s .sc/deploy-keys/go-embedb.pem
-          # `sc secrets reveal` writes 0644. ssh refuses a world-readable
-          # private key outright ("bad permissions") and then reports the
-          # fetch as `Permission denied (publickey)`, which reads like the
-          # wrong key rather than the wrong mode.
-          chmod 600 .sc/deploy-keys/go-embedb.pem
 
       - uses: docker/setup-buildx-action@v3
 
