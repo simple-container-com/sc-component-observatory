@@ -47,7 +47,7 @@ jobs:
       # The key comes from the GO_EMBEDB_DEPLOY_KEY repository secret: a
       # read-only deploy key for that one module and nothing else, so this
       # job holds no credential beyond what it needs. A pull request from a
-      # FORK gets no secret and fails loudly on the `test -s` below, which
+      # FORK gets no secret and fails loudly on the `:?` guard below, which
       # is the right direction.
       - name: Write the go-embedb deploy key
         env:
@@ -60,6 +60,9 @@ jobs:
           # `Permission denied (publickey)`, which reads like the wrong key
           # rather than the wrong mode.
           umask 077
+          # An absent secret arrives as an empty string, and `printf` would still
+          # write one newline byte, which `test -s` accepts. Fail here instead.
+          : "${GO_EMBEDB_DEPLOY_KEY:?not set — add the GO_EMBEDB_DEPLOY_KEY repository secret}"
           printf '%s\n' "$GO_EMBEDB_DEPLOY_KEY" > .sc/deploy-keys/go-embedb.pem
           test -s .sc/deploy-keys/go-embedb.pem
 
@@ -144,6 +147,9 @@ jobs:
           # `Permission denied (publickey)`, which reads like the wrong key
           # rather than the wrong mode.
           umask 077
+          # An absent secret arrives as an empty string, and `printf` would still
+          # write one newline byte, which `test -s` accepts. Fail here instead.
+          : "${GO_EMBEDB_DEPLOY_KEY:?not set — add the GO_EMBEDB_DEPLOY_KEY repository secret}"
           printf '%s\n' "$GO_EMBEDB_DEPLOY_KEY" > .sc/deploy-keys/go-embedb.pem
           test -s .sc/deploy-keys/go-embedb.pem
 
@@ -200,6 +206,9 @@ jobs:
           # `Permission denied (publickey)`, which reads like the wrong key
           # rather than the wrong mode.
           umask 077
+          # An absent secret arrives as an empty string, and `printf` would still
+          # write one newline byte, which `test -s` accepts. Fail here instead.
+          : "${GO_EMBEDB_DEPLOY_KEY:?not set — add the GO_EMBEDB_DEPLOY_KEY repository secret}"
           printf '%s\n' "$GO_EMBEDB_DEPLOY_KEY" > .sc/deploy-keys/go-embedb.pem
           test -s .sc/deploy-keys/go-embedb.pem
 
