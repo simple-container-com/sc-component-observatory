@@ -64,7 +64,11 @@ jobs:
           # write one newline byte, which `test -s` accepts. Fail here instead.
           : "${GO_EMBEDB_DEPLOY_KEY:?not set — add the GO_EMBEDB_DEPLOY_KEY repository secret}"
           printf '%s\n' "$GO_EMBEDB_DEPLOY_KEY" > .sc/deploy-keys/go-embedb.pem
-          test -s .sc/deploy-keys/go-embedb.pem
+          # `test -s` proves only that the file is non-empty. Deriving the
+          # public half parses the key, so a truncated or wrongly-pasted
+          # value fails here instead of as `Permission denied (publickey)`
+          # in a later step. The output is the PUBLIC key and is discarded.
+          ssh-keygen -y -P '' -f .sc/deploy-keys/go-embedb.pem >/dev/null
 
       - uses: actions/setup-go@v5
         with:
@@ -151,7 +155,11 @@ jobs:
           # write one newline byte, which `test -s` accepts. Fail here instead.
           : "${GO_EMBEDB_DEPLOY_KEY:?not set — add the GO_EMBEDB_DEPLOY_KEY repository secret}"
           printf '%s\n' "$GO_EMBEDB_DEPLOY_KEY" > .sc/deploy-keys/go-embedb.pem
-          test -s .sc/deploy-keys/go-embedb.pem
+          # `test -s` proves only that the file is non-empty. Deriving the
+          # public half parses the key, so a truncated or wrongly-pasted
+          # value fails here instead of as `Permission denied (publickey)`
+          # in a later step. The output is the PUBLIC key and is discarded.
+          ssh-keygen -y -P '' -f .sc/deploy-keys/go-embedb.pem >/dev/null
 
       - uses: actions/setup-go@v5
         with:
@@ -210,7 +218,11 @@ jobs:
           # write one newline byte, which `test -s` accepts. Fail here instead.
           : "${GO_EMBEDB_DEPLOY_KEY:?not set — add the GO_EMBEDB_DEPLOY_KEY repository secret}"
           printf '%s\n' "$GO_EMBEDB_DEPLOY_KEY" > .sc/deploy-keys/go-embedb.pem
-          test -s .sc/deploy-keys/go-embedb.pem
+          # `test -s` proves only that the file is non-empty. Deriving the
+          # public half parses the key, so a truncated or wrongly-pasted
+          # value fails here instead of as `Permission denied (publickey)`
+          # in a later step. The output is the PUBLIC key and is discarded.
+          ssh-keygen -y -P '' -f .sc/deploy-keys/go-embedb.pem >/dev/null
 
       - uses: docker/setup-buildx-action@v3
 
