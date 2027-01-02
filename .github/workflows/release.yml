@@ -197,10 +197,10 @@ jobs:
       #     GitHub Actions cache (stable builder; buildx bakes the
       #     tag-less manifest + descriptor). Hit ratio drops to zero
       #     only when the Dockerfile itself changes meaningfully.
-      #   - `cache-to: type=gha,mode=max` writes every stage (including
-      #     the Node + Go builders) so a subsequent run reuses npm
-      #     install + go mod download + dnf install + mongodb-tools
-      #     tarball download — the three slow phases.
+      #   - `cache-to: type=gha,mode=min` writes only the layers of the
+      #     final image, so a subsequent run reuses the packages and
+      #     tools installed there. The builder stages are not cached
+      #     and run again.
       #
       # Platform: amd64 ONLY. Multi-arch (linux/arm64) bit this at the
       # live smoke on 2026-11-13 — arm64 under QEMU emulates every
@@ -218,7 +218,7 @@ jobs:
           platforms: linux/amd64
           push: true
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: type=gha,mode=min
           # Mounted into the go-builder stage for the private-module
           # fetch only; never a layer, never a build-arg (which would be
           # echoed into the build log). Path is relative to the workspace,
