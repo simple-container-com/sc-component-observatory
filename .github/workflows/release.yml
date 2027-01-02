@@ -2,9 +2,9 @@ name: Release
 
 # Cuts plugin binaries + the service image for every release.
 #
-# Two triggers:
-#   - push to main → auto-release with CalVer "vYYYY.MM.DD-<short-sha>".
-#   - manually-pushed "v*" tag → named release for pinning / rollback.
+# Trigger: push to main → auto-release with CalVer
+# "vYYYY.MM.DD-<short-sha>". There is no tag trigger: a tag can point at
+# any commit, and the `release` environment accepts `main` only.
 #
 # Artifacts per run: three plugin binaries (linux/amd64, linux/arm64,
 # darwin/arm64), a consolidated sha256sums.txt, a GitHub Release, and
@@ -16,11 +16,11 @@ name: Release
 # `image:` field. A release that produces only one of the two leaves
 # the component un-deployable, which is why they live in one workflow.
 #
-# Dockerhub auth is the fleet-shared path: the composite action reads
-# the token from the api repo's SC secrets registry via the single
-# ORG-LEVEL SC_CONFIG secret (visibility=all, so this repo inherits it
-# with no per-repo wiring). Rotations happen in one place; never add a
-# repo-level SC_CONFIG, which would SHADOW the org value and go stale.
+# Dockerhub auth is `DOCKERHUB_TOKEN`, a secret of the `release`
+# environment, which only `main` may deploy to. Keep it there: a copy at
+# repo or org level would be readable from any branch. The environment
+# has to exist with that limit before this workflow runs — GitHub
+# creates a missing one on first use, without any limit.
 #
 # OOM pins (GOMAXPROCS=1, GOMEMLIMIT=6GiB, `go build -p 1`) — carried
 # from the other SC plugin repos, four of which learned this the hard
@@ -30,7 +30,6 @@ name: Release
 on:
   push:
     branches: [main]
-    tags: ['v*']
 
 permissions:
   contents: write
@@ -41,7 +40,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.compute.outputs.version }}
-      is_tag:  ${{ steps.compute.outputs.is_tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,14 +48,8 @@ jobs:
       - id: compute
         name: Resolve version string
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-            echo "is_tag=true"               >> "$GITHUB_OUTPUT"
-          else
-            ver="v$(date -u +%Y.%m.%d)-$(git rev-parse --short=7 HEAD)"
-            echo "version=${ver}"            >> "$GITHUB_OUTPUT"
-            echo "is_tag=false"              >> "$GITHUB_OUTPUT"
-          fi
+          ver="v$(date -u +%Y.%m.%d)-$(git rev-parse --short=7 HEAD)"
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.goos }}-${{ matrix.goarch }}
@@ -126,8 +118,7 @@ jobs:
           rm sc-component-observatory-*.sha256
           cat sha256sums.txt
 
-      - name: Tag commit if from main
-        if: needs.version.outputs.is_tag == 'false'
+      - name: Tag commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.version.outputs.version }}
@@ -146,16 +137,11 @@ jobs:
             dist/*
 
   # Dockerhub publish — enabled 2026-11-12 per operator decision Q3 on
-  # sc-component-observatory-refactor design doc §5. Gated on:
-  #   - Tag push only (so `main` pushes still cut a plugin release but
-  #     do not re-publish the image on every merge).
-  #   - DOCKERHUB_USERNAME + DOCKERHUB_TOKEN org secrets present (so a
-  #     first-tag push before the operator wires the secrets fails
-  #     cleanly at the login step rather than publishing a half-tagged
-  #     image to a wrong account).
+  # sc-component-observatory-refactor design doc §5. Every main push
+  # publishes the image under a fresh CalVer pin and moves :latest.
   #
-  # Image name: simplecontainer/sc-component-observatory:<version> (plus :latest
-  # when the tag is a release). Builds from the `service/` module; passes
+  # Image name: simplecontainer/sc-component-observatory:<version>, plus
+  # :latest. Builds from the `service/` module; passes
   # VERSION as a build arg so `-X main.version=<ver>` in the Go link flags
   # resolves (matches the fleet "SC ALWAYS injects VERSION" convention in
   # root CLAUDE.md "How SC builds images").
@@ -163,48 +149,48 @@ jobs:
     name: Push Docker image to Dockerhub
     runs-on: ubuntu-latest
     needs: [version, release]
-    if: startsWith(github.ref, 'refs/tags/v') || needs.version.outputs.is_tag == 'false'
+    environment: release
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      # Fleet-shared Dockerhub login: pulls simplecontainer:dockerhub-cicd-token
-      # from the api repo's SC secrets registry via the single org-level
-      # SC_CONFIG secret. One place to rotate creds (api/.sc/stacks/dist/
-      # secrets.yaml), every plugin + component repo inherits. Replaces the
-      # per-repo DOCKERHUB_USERNAME/DOCKERHUB_TOKEN org-secret pattern.
-      - uses: simple-container-com/actions/install-sc@main
-      - uses: simple-container-com/actions/dockerhub-login@main
-        with:
-          sc-config: ${{ secrets.SC_CONFIG }}
+      - name: Log in to Dockerhub
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$DOCKERHUB_TOKEN" || {
+            echo "::error::DOCKERHUB_TOKEN is not set in the release environment"
+            exit 1
+          }
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username simplecontainer --password-stdin
 
       # service/go.mod routes github.com/FerretDB/FerretDB to the PRIVATE
       # fork github.com/simple-container-com/go-embedb, so `go mod download`
       # inside the image build needs a read credential.
-      #
-      # dockerhub-login does NOT leave one behind: it clones the api repo
-      # and reveals THERE, so this repo's own registry is still encrypted
-      # at this point. Hence an explicit reveal in this checkout. It works
-      # with the same org-level SC_CONFIG because .sc/secrets.yaml is
-      # encrypted to the fleet's shared recipient set — see README.md
-      # §Storage.
-      - name: Reveal the go-embedb deploy key
+      # Same step as pr.yml's image job.
+      - name: Write the go-embedb deploy key
         env:
-          SIMPLE_CONTAINER_CONFIG: ${{ secrets.SC_CONFIG }}
+          GO_EMBEDB_DEPLOY_KEY: ${{ secrets.GO_EMBEDB_DEPLOY_KEY }}
         run: |
           set -euo pipefail
-          sc secrets reveal --force
-          # Assert rather than trust: a reveal that decrypts nothing still
-          # exits 0, and the failure would otherwise surface as an opaque
-          # `go mod download` auth error 90 seconds into the image build.
-          test -s .sc/deploy-keys/go-embedb.pem
-          # buildx mounts the secret 0400 inside the build, so this is for
-          # the runner's own copy — reveal writes 0644, and any step that
-          # hands the path to ssh directly would be refused.
-          chmod 600 .sc/deploy-keys/go-embedb.pem
+          # Fail here rather than as an opaque `go mod download` auth
+          # error 90 seconds into the image build. Check the variable, not
+          # the file: printf writes a newline even when the secret is empty.
+          test -n "$GO_EMBEDB_DEPLOY_KEY" || {
+            echo "::error::GO_EMBEDB_DEPLOY_KEY is not set"
+            exit 1
+          }
+          mkdir -p .sc/deploy-keys
+          # 0600 from the start: ssh refuses a world-readable private key.
+          umask 077
+          printf '%s\n' "$GO_EMBEDB_DEPLOY_KEY" > .sc/deploy-keys/go-embedb.pem
+          # Parse it too, so a truncated value fails here. The output is the
+          # public key and is discarded.
+          ssh-keygen -y -P '' -f .sc/deploy-keys/go-embedb.pem >/dev/null
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       # Caching:
       #   - `cache-from: type=gha` pulls last run's layers from the
@@ -225,7 +211,7 @@ jobs:
       # `platforms: linux/amd64,linux/arm64` in a follow-up (+ the
       # time cost), with Graviton Lambda support settled separately.
       - name: Build + push image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: service
           file: service/Dockerfile

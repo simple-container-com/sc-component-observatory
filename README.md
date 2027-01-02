@@ -280,18 +280,15 @@ Because the fork is private, a build needs a read credential:
 | Where | How |
 |---|---|
 | **CI** (`.github/workflows/pr.yml`) | The `GO_EMBEDB_DEPLOY_KEY` repository secret is written to `.sc/deploy-keys/go-embedb.pem`, and `docker/build-push-action`'s `secret-files:` mounts it into the `go-builder` stage. The mount is not a layer and not a build-arg, so the key reaches neither the image nor the log. |
-| **CI** (`.github/workflows/release.yml`) | Same file, same mount, materialised by `sc secrets reveal --force` from this repo's SC registry. |
+| **CI** (`.github/workflows/release.yml`) | Same secret, same file, same mount. |
 | **Locally** | `sc secrets reveal --force`, then `GOPRIVATE='github.com/simple-container-com/*' GIT_SSH_COMMAND='ssh -i .sc/deploy-keys/go-embedb.pem -o IdentitiesOnly=yes' go mod download`. `GOPRIVATE` is required: without it the public proxy tries the fetch, cannot read a private repo, and reports git's auth failure wrapped as a misleading `invalid version`. |
 
 The key itself is **SC-encrypted in `.sc/secrets.yaml`**, which is committed; the plaintext
-half and `.sc/cfg.*.yaml` are gitignored. The registry is encrypted to the fleet's shared
-recipient set, so the org-level `SC_CONFIG` decrypts it — see the fleet convention in
-`forge/CLAUDE.md` §"Secret management".
+half and `.sc/cfg.*.yaml` are gitignored. Local builds read it from there.
 
-Pull-request workflows do **not** use that route. They hold the same deploy key as the
-`GO_EMBEDB_DEPLOY_KEY` repository secret, so a job triggered by a pull request carries a
-read credential for this one module rather than the registry key, which opens every other
-value the fleet keeps there.
+The workflows do **not** use that route. They hold the same deploy key as the
+`GO_EMBEDB_DEPLOY_KEY` repository secret, so a job carries a read credential for this one
+module rather than the registry key, which opens every other value the fleet keeps there.
 
 ### Migration (S3 → go-embedb)
 

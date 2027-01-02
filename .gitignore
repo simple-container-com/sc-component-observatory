@@ -2,8 +2,8 @@
 #
 # Only the ENCRYPTED registry `.sc/secrets.yaml` is committed. The
 # per-operator/CI config (which holds the private key that decrypts it)
-# and every plaintext credential stay local, and in CI are materialised
-# by `sc secrets reveal --force` from the single org-level `SC_CONFIG`.
+# and every plaintext credential stay local. CI writes the deploy key
+# from the `GO_EMBEDB_DEPLOY_KEY` repository secret instead.
 #
 # See README.md §Storage for what this repo keeps here (the go-embedb
 # deploy key) and why.
