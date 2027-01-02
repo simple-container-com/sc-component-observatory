@@ -2,7 +2,7 @@ name: PR
 
 # The gate this repo did not have.
 #
-# `release.yml` triggers only on a push to main (or a `v*` tag), so until
+# `release.yml` triggers only on a push to main, so until
 # now NOTHING built the service image or ran its tests before a merge.
 # That is how `d0c3c19` landed a `replace` pointing at a sibling checkout
 # that exists on exactly one operator's laptop: `main` went red on the
@@ -37,7 +37,7 @@ jobs:
     name: Build + test the service
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # service/go.mod routes github.com/FerretDB/FerretDB to the PRIVATE
       # fork github.com/simple-container-com/go-embedb, so even `go build`
@@ -70,12 +70,13 @@ jobs:
           # in a later step. The output is the PUBLIC key and is discarded.
           ssh-keygen -y -P '' -f .sc/deploy-keys/go-embedb.pem >/dev/null
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           # From go.mod rather than a literal, so the toolchain never
           # drifts from what the Dockerfile and the operators build with.
           go-version-file: service/go.mod
-          cache-dependency-path: service/go.sum
+          # Fetched fresh on every run. Only public module graphs are cached.
+          cache: false
 
       # `go test`, not `go build`: `go build ./...` does not compile test
       # packages, so it happily ships a tree whose _test.go files no longer
@@ -101,9 +102,9 @@ jobs:
     name: Test the plugin
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: plugin/go.mod
           cache-dependency-path: plugin/go.sum
@@ -133,7 +134,7 @@ jobs:
     name: mutation check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # service/go.mod routes github.com/FerretDB/FerretDB to the PRIVATE
       # go-embedb fork, so the service module needs the deploy key for
@@ -161,10 +162,11 @@ jobs:
           # in a later step. The output is the PUBLIC key and is discarded.
           ssh-keygen -y -P '' -f .sc/deploy-keys/go-embedb.pem >/dev/null
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: service/go.mod
-          cache-dependency-path: service/go.sum
+          # Fetched fresh on every run. Only public module graphs are cached.
+          cache: false
 
       # Warm the build cache once per module, so the one `go test -run`
       # call per mutation doesn't each pay for a cold compile. Both
@@ -201,7 +203,7 @@ jobs:
     name: Build the service image (no push)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Write the go-embedb deploy key
         env:
@@ -224,20 +226,20 @@ jobs:
           # in a later step. The output is the PUBLIC key and is discarded.
           ssh-keygen -y -P '' -f .sc/deploy-keys/go-embedb.pem >/dev/null
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       # Same inputs as the release build minus `push`, so a green run here
       # means the release build will get as far as the registry. amd64 only,
       # for the reason release.yml records (arm64 under QEMU: ~25 min).
       - name: Build
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: service
           file: service/Dockerfile
           platforms: linux/amd64
           push: false
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: type=gha,mode=min
           secret-files: |
             go_embedb_key=.sc/deploy-keys/go-embedb.pem
           build-args: |
